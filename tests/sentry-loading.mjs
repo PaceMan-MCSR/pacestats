@@ -4,6 +4,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import vm from 'node:vm';
 import * as bridge from '../sentry.client.bridge.ts';
+import * as extensionError from '../sentry.client.extension-error.ts';
 const {transformSync}=createRequire('/app/package.json')('esbuild');
 assert.ok(existsSync('/.dockerenv'),'Use local Docker');
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(resolve=>setImmediate(resolve));};
@@ -19,9 +20,12 @@ function instrument(load) {
         removeEventListener:(name,fn)=>{if(listeners.get(name)===fn)listeners.delete(name);},
         requestIdleCallback:fn=>{idle.push(fn);},
     };
-    const context={window,document:{readyState:'loading'},exports:{},module:{exports:{}},
+    const context={window,document:{readyState:'loading'},exports:{},module:{exports:{}},TypeError,
         __loadFixtureSdk:load,
-        require:name=>{assert.equal(name,'./sentry.client.bridge');return bridge;},
+        require:name=>{
+            if(name==='./sentry.client.bridge')return bridge;
+            assert.equal(name,'./sentry.client.extension-error');return extensionError;
+        },
         setTimeout:(fn,delay)=>{const key=++id;timers.set(key,{fn,at:clock+delay});return key;},
     };
     vm.runInNewContext(code,context);
@@ -36,6 +40,11 @@ function instrument(load) {
     const sdk={initSentry:()=>init++,captureException:error=>errors.push(error),captureRouterTransitionStart:(...args)=>transitions.push(args)};
     const fixture=instrument(()=>{loads++;return new Promise(done=>{resolve=done;});});
     assert.equal(loads,0);
+    fixture.fire('error',{
+        error:new TypeError("Cannot read properties of undefined (reading 'M_ID')"),
+        filename:'chrome-extension://eppiocemhmnlbhjplcgkofciiegomcon/executors/200.js',
+    });
+    assert.equal(loads,0,'A known extension crash must not start the deferred SDK');
     fixture.api.onRouterTransitionStart('/?days=7','push');
     assert.equal(loads,0,'A first navigation must not fetch the SDK');
     fixture.fire('load');fixture.advance(2999);

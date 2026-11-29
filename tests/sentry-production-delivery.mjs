@@ -1,6 +1,6 @@
 /** Docker-only production SDK, actual route hooks and blocked external ingest. */
 import assert from 'node:assert/strict';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {resolve, dirname} from 'node:path';
@@ -9,8 +9,16 @@ assert.ok(existsSync('/.dockerenv'),'Use local Docker');
 const origin=new URL(process.env.PERF_BASE_URL??'http://127.0.0.1:5102');
 assert.ok(['127.0.0.1','localhost','[::1]'].includes(origin.hostname),'Use a local production service');
 const build=process.env.PERF_BUILD_ROOT??'/tmp/pacestats-bundles-final';
-const manifest=JSON.parse(readFileSync(`${build}/.next/react-loadable-manifest.json`,'utf8'));
-const sdkFiles=new Set(manifest['instrumentation-client.ts -> ./sentry.client.lazy'].files.map(file=>`/stats/_next/${file}`));
+const webpackManifest=`${build}/.next/react-loadable-manifest.json`;
+const chunksDir=`${build}/.next/static/chunks`;
+// Turbopack has no react-loadable manifest. The session storage key identifies
+// the chunk that contains PaceStats' SDK initialization, even if files regroup.
+const sdkFiles=new Set((existsSync(webpackManifest)
+    ? JSON.parse(readFileSync(webpackManifest,'utf8'))['instrumentation-client.ts -> ./sentry.client.lazy'].files
+    : readdirSync(chunksDir).filter(file=>file.endsWith('.js') &&
+        readFileSync(`${chunksDir}/${file}`,'utf8').includes('pacestats:sentry-session')).map(file=>`static/chunks/${file}`)
+).map(file=>`/stats/_next/${file}`));
+assert.ok(sdkFiles.size>0,'The build should contain the browser SDK initializer');
 const output=resolve(process.env.PERF_OUTPUT??'test-artifacts/performance/bundles/sentry-production.json');
 const {chromium}=createRequire('/tmp/pacestats-perf/package.json')('playwright');
 const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
@@ -20,6 +28,9 @@ const waitFor=async(condition,message)=>{
     const deadline=Date.now()+15_000;
     while(!condition()) {if(Date.now()>deadline)throw new Error(message);await delay(20);}
 };
+const findError=(envelopes,message)=>envelopes.flatMap(body=>body.split('\n')).map(line=>{
+    try { return JSON.parse(line); } catch { return null; }
+}).find(event=>event?.exception?.values?.some(error=>error.value===message));
 async function prepare() {
     const context=await browser.newContext(),sdkRequests=[],envelopes=[],errors=[];
     await context.addInitScript(()=>{
@@ -97,7 +108,21 @@ try {
                     message:'pacestats-sentry-ready-fixture',cancelable:true});
                 event.preventDefault();window.dispatchEvent(event);
             });
-            await waitFor(()=>envelopes.some(body=>body.includes('pacestats-sentry-ready-fixture')),'Actual initialized SDK did not capture the controlled error');
+            await waitFor(()=>findError(envelopes,'pacestats-sentry-ready-fixture'),'Actual initialized SDK did not capture the controlled error');
+            const sentEvent=findError(envelopes,'pacestats-sentry-ready-fixture');
+            assert.equal(sentEvent.user.id,await page.evaluate(()=>sessionStorage.getItem('pacestats:sentry-session')));
+            assert.match(sentEvent.user.id,/^[0-9a-f-]{36}$/);
+            const renderedEvent=await page.evaluate(async()=>{
+                const beforeSend=window.__sentryProductionProbe.client.getOptions().beforeSend;
+                const eventFor=filename=>({exception:{values:[{type:'TypeError',
+                    value:"Cannot read properties of undefined (reading 'M_ID')",stacktrace:{frames:[{filename}]}}]}});
+                return {
+                    extension:await beforeSend(eventFor('app:///executors/200.js'),{}),
+                    application:await beforeSend(eventFor('app:///_next/static/chunks/test.js'),{}),
+                };
+            });
+            assert.equal(renderedEvent.extension,null,'The normalized extension frame should be filtered');
+            assert.equal(renderedEvent.application.user.id,sentEvent.user.id,'Application errors with that message should still be reported');
             const state=await page.evaluate(()=>({sameClient:window.__sentryProductionProbe.client===window.__SENTRY__[window.__SENTRY__.version].defaultCurrentScope.getClient(),
                 unhandled:window.__sentryProductionProbe.unhandled,spans:window.__sentryProductionProbe.spans}));
             assert.equal(state.sameClient,true);assert.deepEqual(state.unhandled,[]);
@@ -110,26 +135,35 @@ try {
         const {context,page,sdkRequests,envelopes,errors}=await prepare();
         try {
             assert.equal(sdkRequests.length,0);
-            const errorAt=await page.evaluate(()=>{
+            const capturedPath='/stats/run/fixture/';
+            const errorAt=await page.evaluate(path=>{
+                const current=location.href;
+                History.prototype.replaceState.call(history,history.state,'',path+'?fixture=discarded');
                 const event=new ErrorEvent('error',{error:new Error('pacestats-sentry-early-fixture'),
                     message:'pacestats-sentry-early-fixture',cancelable:true});
-                event.preventDefault();const at=Date.now();window.dispatchEvent(event);return at;
-            });
+                event.preventDefault();const at=Date.now();window.dispatchEvent(event);
+                History.prototype.replaceState.call(history,history.state,'',current);
+                return at;
+            },capturedPath);
             const ready=await sdkReady(page);
             assert.ok(sdkRequests.length>0);assert.ok(sdkRequests[0].at<errorAt+1_000,'Early errors load the SDK immediately');
-            await waitFor(()=>envelopes.some(body=>body.includes('pacestats-sentry-early-fixture')),'The queued early error did not reach the actual SDK');
+            await waitFor(()=>findError(envelopes,'pacestats-sentry-early-fixture'),'The queued early error did not reach the actual SDK');
+            const earlyEvent=findError(envelopes,'pacestats-sentry-early-fixture');
+            assert.equal(earlyEvent.request.url,new URL(capturedPath,origin).href,'Keep the URL from before navigation');
+            assert.equal(earlyEvent.transaction,undefined,'Do not attach the later page transaction');
+            assert.equal(earlyEvent.contexts?.trace,undefined,'Do not attach the later page trace');
             assert.deepEqual(ready.removed,{error:true,unhandledrejection:true});
             assert.equal(ready.tracesSampleRate,0.1);assert.equal(ready.pendingErrors,0);
             await delay(250);
             const unhandled=await page.evaluate(()=>window.__sentryProductionProbe.unhandled);
             assert.deepEqual(unhandled,[],'Blocked ingest must not create an unhandled-rejection loop');
             assert.deepEqual(errors.filter(message=>!message.includes('pacestats-sentry-early-fixture')),[]);
-            results.push({case:'early-error-immediate-load',errorAt,sdkRequests,ready,capturedSyntheticError:true,
+            results.push({case:'early-error-original-page',errorAt,sdkRequests,ready,capturedSyntheticError:true,
                 unhandled,externalIngestBlocked:true});
         } finally {await context.close();}
     }
     await mkdir(dirname(output),{recursive:true});
-    await writeFile(output,JSON.stringify({checks:'actual production SDK, delayed initial navigation, immediate early error capture, single client, removed bootstrap handlers, ready navigation spans, 10% traces, blocked ingest, no rejection loops',results},null,2));
-    console.log(JSON.stringify({cases:results.length,checks:'real SDK deferred navigation, immediate early/ready errors, single client, bootstrap cleanup, post-init navigation tracing and no blocked-ingest rejection loops',
+    await writeFile(output,JSON.stringify({checks:'actual production SDK, delayed initial navigation, early error attribution, single client, removed bootstrap handlers, ready navigation spans, 10% traces, blocked ingest, no rejection loops',results},null,2));
+    console.log(JSON.stringify({cases:results.length,checks:'real SDK deferred navigation, early error attribution, single client, bootstrap cleanup, post-init navigation tracing and no blocked-ingest rejection loops',
         sdkRequests:results.map(result=>({case:result.case,count:result.sdkRequests.length,firstDelayMs:result.sdkRequests[0].at-(result.loadAt??result.errorAt)})),output}));
 } finally {await browser.close();}

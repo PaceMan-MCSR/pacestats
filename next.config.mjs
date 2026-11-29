@@ -21,6 +21,8 @@ const nextConfig = {
     compress: false,
     trailingSlash: true,
     experimental: {
+        // Keep the deferred Sentry import resolver in a shared startup chunk.
+        turbopackChunking: {minChunkSize: 54_000},
         // Avoid two render-blocking CSS requests on a cold visit. At 300ms
         // latency this brought the first large paint forward by one RTT.
         // Next keeps RSC navigation styles as shared stylesheet references.
@@ -85,9 +87,8 @@ const sentryBuildOptions = {
     release: {
         name: process.env.SENTRY_RELEASE ?? process.env.VERCEL_GIT_COMMIT_SHA,
     },
-    // `executors/*.js` and other Turbopack runtime chunks live outside the
-    // default app/page upload paths. Upload all client chunks so their frames
-    // symbolicate in Sentry, then remove maps from the deploy output.
+    // Upload shared runtime and route chunks so their frames symbolicate in
+    // Sentry, then remove maps from the deploy output.
     widenClientFileUpload: true,
     sourcemaps: {
         deleteSourcemapsAfterUpload: true,

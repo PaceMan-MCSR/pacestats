@@ -16,11 +16,26 @@ export const API_METRICS = {
 
 const metricNames = new Set<string>(Object.values(API_METRICS));
 
+const redactAccessCode = (value: string) => value.replace(/(^|[?&])accessCode=[^&#\s]*/gi, "$1accessCode=[Filtered]");
+
 /** A final SDK-side budget, including any future call sites. Limits are per process. */
 export const createTelemetryFilters = (now: () => number = () => performance.now()) => {
     const logs: Array<{at: number; key: string}> = [];
     const metricTimes = new Map<string, number>();
     return {
+        beforeSendSpan(span: Parameters<NonNullable<SentryOptions["beforeSendSpan"]>>[0]) {
+            // The upstream verifier requires an access code in the query string.
+            if (span.description) span.description = redactAccessCode(span.description);
+            for (const [key, value] of Object.entries(span.data ?? {})) {
+                if (typeof value === "string") span.data[key] = redactAccessCode(value);
+            }
+            return span;
+        },
+        beforeBreadcrumb(breadcrumb: Parameters<NonNullable<SentryOptions["beforeBreadcrumb"]>>[0]) {
+            const data = breadcrumb.data;
+            if (typeof data?.url === "string") data.url = redactAccessCode(data.url);
+            return breadcrumb;
+        },
         beforeSendLog(log: Log): Log | null {
             if (log.attributes?.source !== TELEMETRY_SOURCE || !["warn", "error"].includes(log.level)) return null;
             const at = now();

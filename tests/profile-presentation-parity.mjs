@@ -16,7 +16,11 @@ try {
         const snapshots = [];
         for(const server of servers) {
             assert.equal((await page.goto(new URL(path,server).href,{waitUntil:'domcontentloaded'})).status(),200);
-            await page.waitForFunction(() => [...document.querySelectorAll('table tbody tr')].some(element => Object.keys(element).some(key => key.startsWith('__reactProps$'))));
+            await page.waitForFunction(isAAProfile => {
+                const selector = isAAProfile ? '.rangeButtons button' : 'table tbody tr';
+                return Boolean(document.querySelector('table tbody tr')) && [...document.querySelectorAll(selector)]
+                    .some(element => Object.keys(element).some(key => key.startsWith('__reactProps$')));
+            }, path.includes('/aa/') && !path.includes('/runs/'));
             snapshots.push(await page.locator('main table').evaluateAll(tables => tables.map(table => ({
                 headings:[...table.querySelectorAll('th')].map(cell => cell.textContent.trim()),
                 rows:[...table.querySelectorAll('tbody tr')].map(row => ({
@@ -32,7 +36,18 @@ try {
         assert.deepEqual(snapshots[1],snapshots[0],`Rendered profile table changed: ${path}`);
         console.log(`PASS: baseline profile/table parity ${path}`);
     }
-    await page.goto(new URL('player/CroProYT/aa/',servers[1]).href,{waitUntil:'domcontentloaded'});
+    const aaProfile = new URL('player/CroProYT/aa/',servers[1]);
+    const aaHistory = new URL('player/CroProYT/runs/aa/',servers[1]);
+    const prepared = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        const headers = response.request().headers();
+        return url.origin === aaHistory.origin && url.pathname === aaHistory.pathname && response.ok()
+            && (headers['next-router-prefetch'] === '1' || headers['next-router-segment-prefetch']);
+    });
+    await page.mouse.move(0, 0);
+    await page.goto(aaProfile.href,{waitUntil:'domcontentloaded'});
+    assert.equal(await (await prepared).finished(), null, 'AA history prefetch completes without input');
+    assert.equal(new URL(page.url()).pathname, aaProfile.pathname);
     await page.waitForFunction(() => {const button = document.querySelector('.rangeButtons button');return button && Object.keys(button).some(key=>key.startsWith('__reactProps$'));});
     for(const [days,label] of [[1,'24 hours'],[7,'7 days'],[30,'30 days'],[9999,'Lifetime']]) {
         await page.getByRole('button',{name:label,exact:true}).click();
@@ -47,5 +62,5 @@ try {
     await page.getByRole('button',{name:'Back to Profile',exact:true}).click();
     await page.waitForURL(/\/aa\/$/);
     assert.deepEqual(errors,[]);
-    console.log('PASS: AA profile ranges, More runs, next history page and Back to Profile');
+    console.log('PASS: AA passive history prefetch, profile ranges, More runs, next history page and Back to Profile');
 } finally {await context.close();await browser.close();}

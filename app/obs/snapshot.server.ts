@@ -8,11 +8,14 @@ import {
     getCached,
     getCombinedNetherAggregate,
     getCombinedSplitAggregates,
+    getQuietSessionNethers,
     getSessionNethers,
     getSessionStats,
+    readObsNetherRevisions,
     resolveCombinedPlayerUuids,
+    type ObsNetherQuiet,
 } from "@/app/data";
-import {booleanParam, integerParam, listParam, stringParam} from "@/app/api/_utils";
+import {booleanParam, integerParam, listParam, mapWithConcurrency, stringParam} from "@/app/api/_utils";
 
 const MAX_RESPONSE_BYTES = 32 * 1024;
 const MAX_ACTIVE_SNAPSHOTS = 4;
@@ -24,9 +27,45 @@ export class OverlaySnapshotError extends Error {
     constructor(public readonly status: 404 | 429, message: string) {super(message);}
 }
 
-export type OverlaySnapshot = {data: any; uuids: string[]};
+export type OverlaySnapshot = {data: any; uuids: string[]; quiet?: ObsNetherQuiet};
 
-export async function readOverlaySnapshot(params: URLSearchParams): Promise<OverlaySnapshot> {
+export const obsNetherRevisionsEnabled = () => process.env.OBS_NETHER_REVISIONS === "true";
+const obsNphRevisionsEnabled = () => process.env.OBS_NPH_REVISIONS === "true";
+
+const resolveOverlayIdentity = async (name: string) =>
+    await getCached(getAllNamesByNick, "getAllNamesByNick", name)
+    ?? await getCached(getAllNamesByTwitch, "getAllNamesByTwitch", name);
+
+const withSnapshotSlot = async <T>(read: () => Promise<T>): Promise<T> => {
+    if ((runtime.__paceStatsActiveOverlaySnapshots ?? 0) >= MAX_ACTIVE_SNAPSHOTS) {
+        throw new OverlaySnapshotError(429, "Snapshot provider is busy");
+    }
+    runtime.__paceStatsActiveOverlaySnapshots = (runtime.__paceStatsActiveOverlaySnapshots ?? 0) + 1;
+    try {
+        return await read();
+    } finally {
+        runtime.__paceStatsActiveOverlaySnapshots = Math.max(0, (runtime.__paceStatsActiveOverlaySnapshots ?? 1) - 1);
+    }
+};
+
+export async function probeOverlayNetherRevisions(players: {name: string; uuid: string; includeNph: boolean}[]) {
+    return withSnapshotSlot(async () => {
+        const matches = await mapWithConcurrency(players, 4, async ({name, uuid}) =>
+            (await resolveOverlayIdentity(name))?.uuid === uuid);
+        const matchedUuids = players.filter((_, index) => matches[index]).map(({uuid}) => uuid);
+        const includeNph = obsNphRevisionsEnabled() && players.some(player => player.includeNph);
+        const {epoch, nphEpoch, tokenFor} = await readObsNetherRevisions(matchedUuids, includeNph);
+        return {
+            epoch,
+            nphEpoch,
+            revisions: players.map(({uuid, includeNph}, index) => (includeNph ? nphEpoch : epoch) && matches[index]
+                ? tokenFor(uuid, includeNph)
+                : null),
+        };
+    });
+}
+
+export async function readOverlaySnapshot(params: URLSearchParams, options: {quiet?: boolean; nphQuiet?: boolean} = {}): Promise<OverlaySnapshot> {
     const kind = stringParam(params, "kind", {
         required: true, allowed: ["session", "nethers", "combinedStats", "combinedNethers"],
     });
@@ -42,35 +81,32 @@ export async function readOverlaySnapshot(params: URLSearchParams): Promise<Over
     const start = combined ? integerParam(params, "start", {defaultValue: 0, min: 0, max: Number.MAX_SAFE_INTEGER}) : 0;
     const maxTime = kind === "combinedNethers"
         ? integerParam(params, "maxTime", {defaultValue: 99_999_999, min: 1, max: 99_999_999}) : 99_999_999;
-    if ((runtime.__paceStatsActiveOverlaySnapshots ?? 0) >= MAX_ACTIVE_SNAPSHOTS) {
-        throw new OverlaySnapshotError(429, "Snapshot provider is busy");
-    }
-    runtime.__paceStatsActiveOverlaySnapshots = (runtime.__paceStatsActiveOverlaySnapshots ?? 0) + 1;
-    try {
+    return withSnapshotSlot(async () => {
         let uuids: string[];
         if (combined) {
             const resolution = await getCached(resolveCombinedPlayerUuids, "resolveCombinedPlayerUuids", names);
             if (resolution.unknown.length) throw new OverlaySnapshotError(404, `Unknown user: ${resolution.unknown[0]}`);
             uuids = resolution.uuids;
         } else {
-            const identity = await getCached(getAllNamesByNick, "getAllNamesByNick", names[0])
-                ?? await getCached(getAllNamesByTwitch, "getAllNamesByTwitch", names[0]);
+            const identity = await resolveOverlayIdentity(names[0]);
             if (!identity) throw new OverlaySnapshotError(404, "Unknown user");
             uuids = [identity.uuid];
         }
         // Public API caches remain unchanged. SSR and WS use the same fresh
         // helper values and bounds without requesting the public HTTP API.
         let data: unknown;
+        let quiet: ObsNetherQuiet | undefined;
         if (kind === "session") data = await getSessionStats(uuids[0], hours, hoursBetween, {fresh: true});
-        else if (kind === "nethers") data = await getSessionNethers(uuids[0], hours, hoursBetween, liveOnly, dp, {fresh: true, includeNph});
+        else if (kind === "nethers" && options.quiet && obsNetherRevisionsEnabled()
+            && (!includeNph || (options.nphQuiet && obsNphRevisionsEnabled()))) {
+            ({data, quiet} = await getQuietSessionNethers(uuids[0], hours, hoursBetween, liveOnly, dp, includeNph));
+        } else if (kind === "nethers") data = await getSessionNethers(uuids[0], hours, hoursBetween, liveOnly, dp, {fresh: true, includeNph});
         else if (kind === "combinedStats") data = formatCombinedSplitResponse(await getCombinedSplitAggregates(uuids, hours, hoursBetween, start));
         else data = formatCombinedNetherResponse(await getCombinedNetherAggregate(uuids, hours, hoursBetween, start, maxTime));
-        const snapshot = {data, uuids};
+        const snapshot = {data, uuids, ...(quiet ? {quiet} : {})};
         if (Buffer.byteLength(JSON.stringify(snapshot), "utf8") > MAX_RESPONSE_BYTES) {
             throw new Error("OBS snapshot exceeds response limit");
         }
         return snapshot;
-    } finally {
-        runtime.__paceStatsActiveOverlaySnapshots = Math.max(0, (runtime.__paceStatsActiveOverlaySnapshots ?? 1) - 1);
-    }
+    });
 }

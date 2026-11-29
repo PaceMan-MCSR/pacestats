@@ -94,6 +94,20 @@
     outline-offset: 1px;
 }
 
+.fastRunsSortButton .fastRunsColumnIcon {
+    display: none;
+}
+
+@media (max-width: 768px) {
+    .fastRunsSortButton .fastRunsColumnIcon {
+        display: inline;
+    }
+
+    .fastRunsColumnLabel {
+        display: none;
+    }
+}
+
 .fastRunsSortIndicator {
     color: rgba(230, 230, 230, 0.35);
     font-size: 8px;

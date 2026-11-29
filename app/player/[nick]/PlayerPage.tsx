@@ -17,16 +17,22 @@ import { colourVars, customClass } from "@/app/components/customColours";
 import { useIntentLink } from "@/app/components/useIntentLink";
 import { useDeferredPrefetch } from "@/app/components/useDeferredPrefetch";
 import PlayerInfoSeed from "@/app/components/PlayerInfoSeed";
+import {Suspense, use} from "react";
 
-export default function PlayerPage({name, uuid, recentRuns, twitches, nph, data, days, users}: {
+type PlayerStatsData = [
+    Awaited<ReturnType<typeof import('@/app/data').fetchPlayerStatsFromRedis>>,
+    Awaited<ReturnType<typeof import('@/app/data').fetchNphFromRedis>>,
+];
+
+export default function PlayerPage({name, uuid, recentRuns, twitches, stats, days, users, seedPlayer}: {
     name: string,
     uuid: string,
     recentRuns: RecentRunRow[],
     twitches: any[],
-    nph: any,
-    data: any,
+    stats: Promise<PlayerStatsData>,
     days: number,
-    users: any
+    users: any,
+    seedPlayer: boolean,
 }) {
     const skinUrl = "https://mc-api.io/render/FULL/" + uuid
     const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
@@ -49,12 +55,12 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, nph, data,
                 }}>
                     <div className="container">
                         <ResetScroll/>
-                        <PlayerInfoSeed nick={name === "jojoe77777" ? "COVlD19" : name} info={{
+                        {seedPlayer && <PlayerInfoSeed nick={name === "jojoe77777" ? "COVlD19" : name} info={{
                             id: uuid,
                             displayName: playerUser?.displayName || null,
                             color: playerUser?.color || null,
                             bgColor: playerUser?.bgColor || null,
-                        }}/>
+                        }}/>}
                         <h1 className="header" style={{marginTop: 0, paddingTop: 30, marginBottom: 30}}>
                             <span style={{
                                 color: nameColor,
@@ -113,64 +119,43 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, nph, data,
                                 filter: `drop-shadow(0px 0px 2px #000000)`
                             } : {}}>Click on a card to optimize for screenshots</h6>
                         </div>
-                        <div className="row stats-row">
-                            {nph.count > 0 && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <NPHStat nick={name} data={nph} headUrl={headUrl} days={days}/>
-                                </div>
-                            )}
-                            {nph.count === 0 && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <NPHStat data={null} nick={name}/>
-                                </div>
-                            )}
-                            <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                <Stat category="Nether Enters" data={data["nether"]} headUrl={headUrl} name={name}
-                                      days={days}/>
-                            </div>
-                            {bastionFort && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <Stat category="Bastion" data={data["bastion"]} headUrl={headUrl} name={name}
-                                          days={days}/>
-                                </div>
-                            )}
-                            {bastionFort && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <Stat category="Fortress" data={data["fortress"]} headUrl={headUrl} name={name}
-                                          days={days}/>
-                                </div>
-                            )}
-                            {!bastionFort && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <Stat category="First Structure" data={data["first_structure"]} headUrl={headUrl}
-                                          name={name} days={days}/>
-                                </div>
-                            )}
-                            {!bastionFort && (
-                                <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                    <Stat category="Second Structure" data={data["second_structure"]} headUrl={headUrl}
-                                          name={name} days={days}/>
-                                </div>
-                            )}
-                            <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                <Stat category="First Portal" data={data["first_portal"]} headUrl={headUrl} name={name}
-                                      days={days}/>
-                            </div>
-                            <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                <Stat category="Stronghold" data={data["stronghold"]} headUrl={headUrl} name={name}
-                                      days={days}/>
-                            </div>
-                            <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                <Stat category="End Enter" data={data["end"]} headUrl={headUrl} name={name}
-                                      days={days}/>
-                            </div>
-                            <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-                                <Stat category="Finish" data={data["finish"]} headUrl={headUrl} name={name}
-                                      days={days}/>
-                            </div>
-                        </div>
+                        <Suspense fallback={<div className="text-center" role="status">Loading statistics…</div>}>
+                            <PlayerStats stats={stats} name={name} days={days} headUrl={headUrl} bastionFort={bastionFort}/>
+                        </Suspense>
                     </div>
                 </main>
             </UserColoursContext.Provider>
         </UsersContext.Provider>)
+}
+
+function PlayerStats({stats, name, days, headUrl, bastionFort}: {
+    stats: Promise<PlayerStatsData>,
+    name: string,
+    days: number,
+    headUrl: string,
+    bastionFort: boolean,
+}) {
+    const [data, nph] = use(stats);
+    const structures = bastionFort
+        ? [['bastion', 'Bastion'], ['fortress', 'Fortress']]
+        : [['first_structure', 'First Structure'], ['second_structure', 'Second Structure']];
+    const splits = [
+        ['nether', 'Nether Enters'],
+        ...structures,
+        ['first_portal', 'First Portal'],
+        ['stronghold', 'Stronghold'],
+        ['end', 'End Enter'],
+        ['finish', 'Finish'],
+    ];
+    return <div className="row stats-row">
+        {nph.count > 0 && <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
+            <NPHStat nick={name} data={nph} headUrl={headUrl} days={days}/>
+        </div>}
+        {nph.count === 0 && <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
+            <NPHStat data={null} nick={name}/>
+        </div>}
+        {splits.map(([split, category]) => <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3" key={split}>
+            <Stat category={category} data={data[split]} headUrl={headUrl} name={name} days={days}/>
+        </div>)}
+    </div>;
 }

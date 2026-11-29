@@ -3,6 +3,7 @@
 import {useOverlayData} from '@/app/obs/useOverlayData';
 import {overlayNameQuery} from '@/app/obs/sessionSubscription';
 import {useOverlaySize} from '@/app/components/useOverlaySize';
+import type {CSSProperties} from 'react';
 
 const refresh = 30
 
@@ -17,28 +18,21 @@ export interface SessionSettings {
 }
 
 function StatLine({data, settings, split}: { data: any, settings: SessionSettings, split: string }) {
-    const style = {
+    const style: CSSProperties = {
         color: settings.color,
         fontFamily: settings.font,
         display: "inline",
-        position: "relative" as any, // idk typescript stuff
+        position: "relative",
         top: 12,
-        fontSize: "2.4em"
+        fontSize: "2.4em",
+        fontVariantNumeric: "tabular-nums",
     }
-    if(data === undefined || data.error){
-        return <div className={"stat-line" + (settings.dynamic ? " col-auto" : "")}>
-            <img className="icon" style={{width: 64, marginRight: 18}} src={"/stats/" + split + ".webp"}/>
-            {settings.showAvg && <p style={style} className="split-name">0 0:00</p>}
-            {!settings.showAvg && <p style={style} className="split-name">0</p>}
-        </div>
-    }
-    if(data[split] == null){
-        return null
-    }
+    const stat = data?.[split];
+    if (data && !stat) return null;
+    const count = stat?.count ?? 0;
     return <div className={"stat-line" + (settings.dynamic ? " col-auto" : "")}>
-        <img className="icon" style={{width: 64, marginRight: 18}} src={"/stats/" + split + ".webp"}/>
-        {settings.showAvg && <p style={style} className="split-name">{data[split].count} {data[split].avg}</p>}
-        {!settings.showAvg && <p style={style} className="split-name">{data[split].count}</p>}
+        <img className="icon" width={64} height={64} style={{marginRight: 18}} src={"/stats/" + split + ".webp"} alt={split.replaceAll("_", " ")}/>
+        <p style={style} className="split-name">{settings.showAvg ? `${count} ${stat?.avg ?? "0:00"}` : count}</p>
     </div>
 }
 

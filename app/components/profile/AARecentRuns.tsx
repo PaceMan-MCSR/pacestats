@@ -1,5 +1,3 @@
-'use client'
-
 import RelativeTimer from "@/app/components/profile/RelativeTimer";
 import type {RecentRunRow} from "./recentRunPresentation";
 

@@ -31,10 +31,13 @@ try {
                 new PerformanceObserver(list=>list.getEntries().forEach(entry=>window.lcp=entry.startTime)).observe({type:'largest-contentful-paint',buffered:true});
             });
             const started=performance.now();assert.equal((await page.goto(new URL(path,base).href,{waitUntil:'domcontentloaded'})).status(),200);
-            await page.waitForFunction(isObs=>{
-                const element=document.querySelector(isObs?'.obsSetup .nameSearch input':'table tbody tr');
-                return element&&Object.keys(element).some(key=>key.startsWith('__reactProps$'))&&(!isObs||document.querySelector('.colorPickerInput input'));
-            },path==='obs/');
+            await page.waitForFunction(({isObs,isAAProfile})=>{
+                const selector=isObs?'.obsSetup .nameSearch input':isAAProfile?'.rangeButtons button':'table tbody tr';
+                const element=document.querySelector(selector);
+                return element&&Object.keys(element).some(key=>key.startsWith('__reactProps$'))
+                    &&(!isObs||document.querySelector('.colorPickerInput input'))
+                    &&(!isAAProfile||document.querySelector('table tbody tr'));
+            },{isObs:path==='obs/',isAAProfile:path.includes('/aa/')});
             const readyMs=performance.now()-started;
             await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
             const metrics=await page.evaluate(()=>({documentBytes:performance.getEntriesByType('navigation')[0].decodedBodySize,

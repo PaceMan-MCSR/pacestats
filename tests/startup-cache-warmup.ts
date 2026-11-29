@@ -135,7 +135,7 @@ async function verifyCoverageAndCacheHits() {
         assert.ok(fake.cached("getLatestRun", uuid));
         assert.ok(fake.cached("jude", uuid));
         assert.ok(fake.cached("getRecentTimestamps", uuid, 20, false));
-        assert.ok(fake.cached("getAllPlayerRunsByPeriod", uuid, Math.ceil(9_999_999 / 24), 10));
+        assert.ok(fake.cached("getAllPlayerRunsByPeriod", uuid, 9_999, 10));
         assert.ok(fake.cached("getSplitRunsByPeriod", uuid, 1, "nether", 1_000));
         for (const gap of [3, 2, 6]) {
             assert.ok(fake.cached("getSessionStats", uuid, 24, gap));

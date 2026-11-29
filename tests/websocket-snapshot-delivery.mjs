@@ -28,7 +28,8 @@ const upstream = createServer((req, res) => {
     const send = () => {
         if (fail) { res.writeHead(503); res.end('{}'); return; }
         const uuids = (query.get('names') || query.get('name')).split(',').map(name => `uuid-${name}`);
-        const data = {count: Number(query.get('hours')), avg: '1:23', uuid: uuids[0]};
+        const avg = query.get('kind') === 'nethers' ? '1:23.456' : '1:23';
+        const data = {count: Number(query.get('hours')), avg, uuid: uuids[0]};
         res.writeHead(200, {'content-type': 'application/json'}); res.end(JSON.stringify({data, uuids}));
     };
     if (holds.has(query.toString())) holds.set(query.toString(), send); else send();

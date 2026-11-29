@@ -1,0 +1,1 @@
+export const RECENT_RUNS_REQUESTS_PER_MINUTE = 300;

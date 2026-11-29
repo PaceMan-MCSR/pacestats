@@ -3,6 +3,7 @@
 import {useOverlayData} from '@/app/obs/useOverlayData';
 import {overlayNameQuery} from '@/app/obs/sessionSubscription';
 import {MAX_OVERLAY_NPH_DECIMALS, overlayInteger} from '@/app/obs/numericSettings';
+import type {CSSProperties} from 'react';
 
 const refresh = 60
 
@@ -39,26 +40,20 @@ export default function SessionNethers({name, settings, initialData, initialData
         </main>
     }
 
-    let nph = ""
     const nphDp = overlayInteger(settings.nphDp, 0, 0, MAX_OVERLAY_NPH_DECIMALS);
-    if(data) {
-        const rnph = data.rnph || 0
-        if (rnph === 0) {
-            nph = (nphDp > 0 ? "0." + ("0".repeat(nphDp)) : "0")
-        } else {
-            nph = rnph.toFixed(nphDp)
-        }
-    }
+    const dp = overlayInteger(settings.decimals, 0, 0, 3);
+    const emptyAverage = dp > 0 ? `0:00.${"0".repeat(dp)}` : "0:00";
+    const style: CSSProperties = {fontSize: "600%", color: settings.color, fontFamily: settings.font, fontVariantNumeric: "tabular-nums"};
 
     return (<main className={"main obs sessionNethers" + (settings.demo ? " demoBrowser" : "")}>
-        <h1 style={{fontSize: "600%", color: `${settings.color}`, fontFamily: settings.font}}>
-            {!data ? 0 : data.count}<br/>
+        <h1 style={style}>
+            {data?.count ?? 0}<br/>
         </h1>
-        <h1 style={{fontSize: "600%", color: `${settings.color}`, fontFamily: settings.font}}>
-            {!data ? "0:00" : data.avg}<br/>
+        <h1 style={style}>
+            {data?.avg ?? emptyAverage}<br/>
         </h1>
-        <h1 style={{fontSize: "600%", color: `${settings.color}`, fontFamily: settings.font, textAlign: settings.nphRight ? "right" : "left"}}>
-            {settings.nph ? nph : ""}
+        <h1 style={{...style, textAlign: settings.nphRight ? "right" : "left"}}>
+            {settings.nph ? (data?.rnph ?? 0).toFixed(nphDp) : ""}
         </h1>
     </main>)
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {SnapshotBroker} from '../ws/snapshot-broker.mjs';
 import {SnapshotDelivery} from '../ws/snapshot-delivery.mjs';
-import {createSnapshotFetcher, parseSnapshotSubscription} from '../ws/snapshot-subscription.mjs';
+import {createQuietRevisionFetcher, createSnapshotFetcher, parseSnapshotSubscription} from '../ws/snapshot-subscription.mjs';
 assert.ok(existsSync('/.dockerenv'), 'Use local Docker');
 const settle = async () => { for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve)); };
 const deferred = () => {
@@ -14,6 +14,9 @@ const deferred = () => {
 const spec = query => parseSnapshotSubscription(new URLSearchParams(query));
 const normal = spec('kind=session&name=fixture');
 const output = (count = 1, uuids = ['fixture-uuid']) => ({data: {nether: {count, avg: '1:23'}}, uuids});
+const netherOutput = (count = 1, avg = '1:23.456') => ({
+    data: {count, avg, rnph: 0, uuid: 'fixture-uuid'}, uuids: ['fixture-uuid'],
+});
 const clock = () => {
     let now = 0, nextId = 0;
     const timers = new Map();
@@ -30,6 +33,8 @@ const clock = () => {
 assert.equal(normal.key, spec('name=fixture&kind=session&hours=024&hoursBetween=006&dp=2&font=Arial').key);
 assert.equal(spec('kind=nethers&name=fixture').params.get('nph'), 'true');
 assert.equal(spec('kind=nethers&name=fixture&nph=false').params.get('nph'), 'false');
+assert.equal(spec('kind=nethers&name=fixture&dp=0').key, spec('kind=nethers&name=fixture&dp=3').key);
+assert.notEqual(spec('kind=nethers&name=fixture&nph=false').key, spec('kind=nethers&name=fixture&nph=true').key);
 assert.equal(spec('kind=session&name=fixture&hours=9999999').params.get('hours'), '239976');
 assert.equal(spec('kind=combinedNethers&names= fixture , other ').params.get('names'), 'fixture,other');
 assert.equal(spec('kind=session&name=fixture&since=123').key, normal.key);
@@ -42,6 +47,129 @@ for (const query of ['kind=unknown&name=x', 'kind=session', 'kind=session&name=x
     `kind=combinedStats&names=${Array(21).fill('x').join(',')}`, 'kind=combinedStats&names=x&start=9007199254740992',
     ...['', '-1', '1.2', '1e3', 'NaN', '9007199254740992', '%20123'].map(since => `kind=session&name=x&since=${since}`)]) {
     assert.throws(() => spec(query), undefined, query);
+}
+
+{
+    const time = clock(), reads = [], probes = [], delivered = new Map();
+    const epoch = 'b930f7f8-2a27-4683-a402-57edd334469f';
+    let revision = '0';
+    let probeFailure = false;
+    let pendingProbe;
+    const broker = new SnapshotBroker({...time,
+        fetchSnapshot: async subscription => {
+            const expiresAt = subscription.params.get('hours') === '1' && time.now() < 45_000 ? 45_000 : null;
+            reads.push(subscription.key);
+            return {...netherOutput(expiresAt === null ? 0 : 1), quiet: {epoch, revision, expiresAt}};
+        },
+        fetchQuietRevisions: async players => {
+            probes.push(players);
+            if (probeFailure) throw new Error('Probe unavailable');
+            if (pendingProbe) return pendingProbe.promise;
+            return {epoch, revisions: players.map(() => revision)};
+        },
+        send: (client, message) => delivered.set(client, JSON.parse(message)),
+    });
+    const short = {}, long = {};
+    const shortSpec = spec('kind=nethers&name=fixture&hours=1&nph=false');
+    const longSpec = spec('kind=nethers&name=fixture&hours=24&nph=false');
+    broker.add(short, shortSpec);
+    broker.add(long, longSpec);
+    await settle();
+    assert.equal(reads.length, 2);
+    await time.advance(30_000);
+    assert.equal(reads.length, 2, 'Unchanged unique settings skip the full read');
+    assert.deepEqual(probes, [[{name: 'fixture', uuid: 'fixture-uuid'}]], 'One probe per player and name across data settings');
+    assert.equal(delivered.get(short).data.count, 1);
+    await time.advance(15_000);
+    assert.equal(reads.length, 3, 'Expiry refreshes at its own deadline');
+    assert.equal(delivered.get(short).data.count, 0);
+    assert.equal(delivered.get(long).sequence, 1);
+
+    revision = 'dede6813-5337-4fe3-927f-c18ae1fd9711';
+    await time.advance(15_000);
+    assert.equal(reads.length, 5, 'A silent commit refreshes every affected setting on the next probe');
+    probeFailure = true;
+    await time.advance(30_000);
+    assert.equal(reads.length, 7, 'A failed probe falls back to full reads');
+    probeFailure = false;
+    pendingProbe = deferred();
+    await time.advance(30_000);
+    broker.notify('fixture-uuid');
+    await settle();
+    assert.equal(reads.length, 9, 'Notifications never wait for the quiet probe');
+    pendingProbe.resolve({epoch, revisions: ['0']});
+    await settle();
+    assert.equal(reads.length, 9, 'An older probe cannot repeat a completed notification read');
+    pendingProbe = null;
+    const sequence = delivered.get(long).sequence;
+    await time.advance(30_000);
+    await time.advance(30_000);
+    assert.equal(reads.length, 9);
+    assert.equal(delivered.get(long).sequence, sequence + 1, 'Quiet validation keeps the browser socket active');
+    const warmViewer = {};
+    broker.add(warmViewer, longSpec);
+    assert.equal(reads.length, 9, 'A warmed empty snapshot is reusable by another viewer');
+    assert.equal(delivered.get(warmViewer).sequence, sequence + 1);
+    const seeded = {};
+    broker.add(seeded, spec('kind=nethers&name=fixture&hours=24&nph=false&since=179999'));
+    assert.equal(reads.length, 10, 'A heartbeat never replaces a newer SSR seed');
+    broker.clear();
+}
+
+{
+    const time = clock(), reads = [], probes = [], delivered = new Map();
+    const epoch = 'b930f7f8-2a27-4683-a402-57edd334469f';
+    const trackerEpoch = '8bb28048-38c8-4fd2-88bb-31666c7386bf';
+    let nphEpoch = `${epoch}:${trackerEpoch}`;
+    let trackerRevision = '0';
+    let rnph = 30;
+    const broker = new SnapshotBroker({...time,
+        fetchSnapshot: async subscription => {
+            const includeNph = subscription.params.get('nph') === 'true';
+            const snapshot = netherOutput(1, '1:23.456');
+            reads.push(includeNph);
+            if (includeNph) {
+                snapshot.data.rnph = rnph;
+                snapshot.quiet = {epoch: nphEpoch, revision: `0:${trackerRevision}`,
+                    expiresAt: rnph === 30 ? 45_000 : null};
+            } else snapshot.quiet = {epoch, revision: '0', expiresAt: null};
+            return snapshot;
+        },
+        fetchQuietRevisions: async players => {
+            probes.push(players);
+            return {epoch, nphEpoch, revisions: players.map(player => player.includeNph ? `0:${trackerRevision}` : '0')};
+        },
+        send: (client, message) => delivered.set(client, JSON.parse(message)),
+    });
+    const plain = {}, tracker = {};
+    broker.add(plain, spec('kind=nethers&name=fixture&nph=false'));
+    broker.add(tracker, spec('kind=nethers&name=fixture&nph=true'));
+    await settle();
+    assert.deepEqual(reads, [false, true]);
+    await time.advance(30_000);
+    assert.deepEqual(reads, [false, true], 'Both groups reuse independently validated data');
+    assert.deepEqual(probes[0], [
+        {name: 'fixture', uuid: 'fixture-uuid'}, {name: 'fixture', uuid: 'fixture-uuid', includeNph: true},
+    ]);
+    await time.advance(15_000);
+    assert.deepEqual(reads, [false, true, true], 'Tracker-only expiry refreshes just the NPH group');
+    assert.equal(delivered.get(tracker).data.rnph, 30);
+    rnph = 0;
+    await time.advance(1_000);
+    assert.deepEqual(reads, [false, true, true, true], 'The expiry read retries if the tracker clock lagged');
+    assert.equal(delivered.get(tracker).data.rnph, 0);
+    assert.equal(delivered.get(tracker).data.count, 1);
+
+    trackerRevision = 'dede6813-5337-4fe3-927f-c18ae1fd9711';
+    rnph = 60;
+    await time.advance(14_000);
+    assert.deepEqual(reads, [false, true, true, true, true], 'A silent tracker edit leaves hidden-NPH groups warm');
+    assert.equal(delivered.get(tracker).data.rnph, 60);
+
+    nphEpoch = null;
+    await time.advance(30_000);
+    assert.deepEqual(reads, [false, true, true, true, true, true], 'Loss of the tracker marker refreshes only the NPH group');
+    broker.clear();
 }
 
 {
@@ -129,6 +257,61 @@ for (const query of ['kind=unknown&name=x', 'kind=session', 'kind=session&name=x
     broker.remove(a); broker.remove(b); broker.remove(c);
     assert.equal(broker.groups.size, 0); assert.equal(broker.byUuid.size, 0);
     assert.equal(broker.byClient.size, 0); assert.equal(time.timers.size, 0);
+    broker.clear();
+}
+
+{
+    const time = clock(), reads = [];
+    const nethers = spec('kind=nethers&name=fixture');
+    const broker = new SnapshotBroker({...time, fetchSnapshot: async subscription => {
+        reads.push(subscription.key);
+        return netherOutput();
+    }, send: () => {}});
+    broker.add({}, nethers); await settle();
+    await time.advance(30_000);
+    assert.equal(reads.length, 1, 'A quiet nether overlay skips the thirty-second query');
+    await time.advance(30_000);
+    assert.equal(reads.length, 2, 'A quiet nether overlay still refreshes after one minute');
+    broker.notify('fixture-uuid'); await settle();
+    assert.equal(reads.length, 3, 'Run updates still trigger an immediate nether snapshot');
+    broker.clear();
+}
+
+{
+    const time = clock(), reads = [], delivered = new Map();
+    let current = netherOutput();
+    const broker = new SnapshotBroker({...time, maxClientsPerGroup: 1,
+        fetchSnapshot: async subscription => {reads.push(subscription.params); return current;},
+        send: (client, message) => delivered.set(client, JSON.parse(message)),
+    });
+    const clients = Array.from({length: 4}, (_, decimals) => ({decimals}));
+    for (const client of clients) {
+        assert.ok(broker.add(client, spec(`kind=nethers&name=fixture&nph=false&dp=${client.decimals}`)));
+    }
+    assert.equal(broker.add({}, spec('kind=nethers&name=fixture&nph=false&dp=0')), false);
+    await settle();
+    assert.equal(reads.length, 1, 'Four precisions share one initial read');
+    assert.equal(reads[0].get('dp'), '3');
+    assert.equal(reads[0].get('nph'), 'false');
+    assert.deepEqual(clients.map(client => delivered.get(client).data.avg), ['1:23', '1:23.4', '1:23.45', '1:23.456']);
+
+    current = netherOutput(2, '2:01.007');
+    broker.notify('fixture-uuid');
+    await settle();
+    assert.equal(reads.length, 2, 'A run event refreshes all precisions immediately');
+    assert.deepEqual(clients.map(client => delivered.get(client).data.avg), ['2:01', '2:01.0', '2:01.00', '2:01.007']);
+
+    current = netherOutput(0, '0:00.000');
+    await time.advance(59_999);
+    assert.equal(reads.length, 2);
+    await time.advance(1);
+    assert.equal(reads.length, 3, 'One quiet poll refreshes all precisions at the same deadline');
+    assert.deepEqual(clients.map(client => delivered.get(client).data), [
+        {count: 0, avg: '0:00', rnph: 0, uuid: 'fixture-uuid'},
+        {count: 0, avg: '0:00.0', rnph: 0, uuid: 'fixture-uuid'},
+        {count: 0, avg: '0:00.00', rnph: 0, uuid: 'fixture-uuid'},
+        {count: 0, avg: '0:00.000', rnph: 0, uuid: 'fixture-uuid'},
+    ]);
     broker.clear();
 }
 
@@ -231,5 +414,32 @@ for (const query of ['kind=unknown&name=x', 'kind=session', 'kind=session&name=x
     const invalid = createSnapshotFetcher({endpoint: 'http://localhost/snapshot', token: 'fixture', fetchImpl: async () => oversized});
     await assert.rejects(invalid(normal, new AbortController().signal));
     assert.equal(cancelled, true, 'Oversized streams are stopped without unbounded buffering');
+}
+{
+    const requests = [];
+    const fetcher = createSnapshotFetcher({endpoint: 'http://localhost/snapshot', token: 'fixture-token',
+        quietRevisions: true, fetchImpl: async (_, options) => {
+            requests.push(options.headers);
+            return Response.json(netherOutput());
+        }});
+    const signal = new AbortController().signal;
+    await fetcher(spec('kind=nethers&name=fixture&nph=true'), signal);
+    await fetcher(spec('kind=nethers&name=fixture&nph=false'), signal);
+    assert.equal(requests[0]['x-obs-nph-quiet'], '1');
+    assert.equal(requests[1]['x-obs-nph-quiet'], undefined);
+    assert.ok(requests.every(headers => headers['x-obs-quiet'] === '1'));
+}
+{
+    let request;
+    const players = [{name: 'fixture', uuid: 'fixture-uuid'}];
+    const probe = createQuietRevisionFetcher({endpoint: 'http://localhost/snapshot', token: 'fixture-token',
+        fetchImpl: async (url, options) => {
+            request = {url, options};
+            return Response.json({epoch: null, revisions: [null]});
+        }});
+    assert.deepEqual(await probe(players, new AbortController().signal), {epoch: null, revisions: [null]});
+    assert.equal(request.options.method, 'POST');
+    assert.equal(request.options.headers.authorization, 'Bearer fixture-token');
+    assert.deepEqual(JSON.parse(request.options.body), {players});
 }
 console.log('PASS: shared snapshots, canonical variants, UUID isolation, initial/event/reload races, bounded queue/body/fanout, rolling freshness, fallback backoff and idle cleanup');

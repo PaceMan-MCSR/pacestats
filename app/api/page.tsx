@@ -1,5 +1,6 @@
 import "@/app/styles/api.css"
 import {apiExamples, exampleRequestUrl, exampleResponsePreview, type ApiEndpointPath} from "./_examples"
+import {RECENT_RUNS_REQUESTS_PER_MINUTE} from "./getRecentRuns/rateLimit";
 
 // Keep the prebuilt docs inexpensive without advertising a one-year HTML TTL
 // to shared caches. Deployment also rotates nginx's cache namespace.
@@ -24,7 +25,11 @@ const endpoints: Endpoint[] = [
   {path: 'getLeaderboard', params: ['days: 1, 7, 30, or 9999 (30)', 'category (nether)', 'type: qty, average, fastest, or conversion (qty)', 'limit (10, max 999999)'], returns: 'Array of leaderboard entries.'},
   {path: 'getFastest', params: ['days: 1, 7, 30, or 9999 (30)', 'category (nether)', 'limit (10, max 999999)'], returns: 'Array of fastest-run entries.'},
   {path: 'getWorld', params: ['worldId (required)'], returns: '{ data, time, isLive } or null.'},
-  {path: 'getRecentRuns', params: ['name', 'hours (lifetime by default)', 'hoursBetween (lifetime by default)', 'limit (10, maximum 1000)'], returns: 'Array of pace runs.'},
+  {path: 'getRecentRuns',
+    params: ['name', 'hours (lifetime by default)', 'hoursBetween (lifetime by default)', 'limit (10, maximum 1000)'],
+    returns: 'Array of pace runs.',
+    rateLimit: `${RECENT_RUNS_REQUESTS_PER_MINUTE} requests per 60 seconds per client IP.`,
+  },
   {path: 'getRecentTimestamps', params: ['name', 'limit (20, max 50)', 'onlyFort (false)'], returns: 'Array of timestamp/split records.'},
   {path: 'getLatestRun', params: ['name', 'forceName (false)'], returns: 'One run object, [] when none, or { error: "Unknown user" }.'},
   {path: 'getLatestCompletion', params: ['name'], returns: 'Array containing the latest completion, [] when none, or { error: "Unknown user" }.'},

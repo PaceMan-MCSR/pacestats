@@ -17,6 +17,7 @@ const stubs = {
     PendingLink: "import React from 'react'; export default function Link({children,...props}){return <a {...props}>{children}</a>;}",
     'react-twitch-embed': "import React from 'react'; export const TwitchPlayer = () => <div data-testid='player'/>; export const TwitchChat = () => <div/>;",
 };
+const guardedPlayer = existsSync(resolve(root, 'app/run/[worldid]/RunTwitchPlayer.tsx'));
 const bundle = await build({
     stdin: {contents: `
         import React, {Profiler, useEffect} from 'react';
@@ -43,7 +44,7 @@ const bundle = await build({
     `, resolveDir: root, loader: 'tsx'},
     bundle: true, write: false, platform: 'browser', format: 'iife', jsx:'automatic',
     // Development React retains Profiler measurements; this tests actual renders,
-    // not production latency. Network and Twitch are deliberately out of scope.
+    // not production latency. Twitch is stubbed at the script boundary.
     define: {'process.env.NODE_ENV': '"development"'},
     plugins: [{name:'fixture-dependencies', setup(api) {
         api.onResolve({filter:/\.css$/}, () => ({path:'css',namespace:'empty'}));
@@ -67,8 +68,26 @@ const browser = await chromium.launch({headless:true,args:['--no-sandbox']});
 try {
     const page = await browser.newPage();
     const errors = [];
+    let twitchRequests = 0;
     page.on('pageerror',error => errors.push(error.message));
     await page.route('**/*',route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
+    await page.route('https://player.twitch.tv/js/embed/v1.js', route => {
+        twitchRequests++;
+        if (twitchRequests === 1) return route.abort();
+        if (twitchRequests === 2) return route.fulfill({contentType: 'text/javascript', body: 'window.Twitch = {};'});
+        return route.fulfill({contentType: 'text/javascript', body: `
+            window.Twitch.Player = class extends EventTarget {
+                static READY = 'ready';
+                constructor(id, options) {
+                    super();
+                    window.twitchOptions = options;
+                    document.getElementById(id).append(document.createElement('iframe'));
+                    setTimeout(() => this.dispatchEvent(new Event('ready')), 0);
+                }
+                seek(seconds) { window.seekTime = seconds; }
+            };
+        `});
+    });
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.waitForFunction(() => window.ready).catch(error => {throw new Error(`${error.message}; browser: ${errors.join('; ')}`);});
     const counts = await page.evaluate(() => {
@@ -85,11 +104,25 @@ try {
     assert.equal(await page.evaluate(() => window.copied),'1:40 Nether\n3:20 Bastion');
     await page.locator('.copy-url').click();
     assert.match(await page.evaluate(() => window.copied),/\/stats\/run\/42\/$/);
-    await page.evaluate(() => {window.patch({vodId:'123',vodOffset:10}); window.setRunState({vodEmbed:{seek:time => window.seekTime=time}});});
+    if (guardedPlayer) {
+        assert.equal(twitchRequests, 0, 'a run without media never loads Twitch');
+        await page.evaluate(() => window.patch({vodId:'123', vodOffset:10}));
+        assert.equal(await page.getByRole('link', {name:'Watch VOD on Twitch'}).getAttribute('href'), 'https://www.twitch.tv/videos/123');
+        await page.evaluate(() => window.patch({vodId:'124'}));
+        assert.equal(await page.getByRole('link', {name:'Watch VOD on Twitch'}).getAttribute('href'), 'https://www.twitch.tv/videos/124');
+        await page.evaluate(() => window.patch({vodId:'125'}));
+    } else {
+        await page.evaluate(() => {window.patch({vodId:'123',vodOffset:10}); window.setRunState({vodEmbed:{seek:time => window.seekTime=time}});});
+    }
     await page.locator('.split-name.has-vod').last().click();
     assert.equal(await page.evaluate(() => window.seekTime),213);
+    if (guardedPlayer) {
+        assert.equal(twitchRequests, 3, 'later VODs retry the blocked or incomplete script');
+        assert.equal(await page.evaluate(() => window.twitchOptions.time), '10s');
+    }
     await page.evaluate(() => window.setRunState({isLive:true}));
     assert.match(await page.locator('.live-text').innerText(),/updating live/);
+    if (guardedPlayer) assert.equal(await page.locator('.split-name.has-vod').count(), 0);
     await page.evaluate(() => window.setRunState({dying:true}));
     assert.equal(await page.locator('.live-text').count(),0);
     await page.evaluate(() => window.setRunState({data:null}));
@@ -97,7 +130,7 @@ try {
     assert.deepEqual(errors,[]);
     assert.ok(counts.splitCommits > 0);
     if (!process.env.PERF_SOURCE_ROOT) assert.equal(counts.metadataCommits,0);
-    console.log(JSON.stringify({source:root,...counts,checks:'split updates, clipboard, VOD seeking, live/death state, unknown run'}));
+    console.log(JSON.stringify({source:root,...counts,checks:'split updates, clipboard, blocked/incomplete Twitch recovery, VOD seek and cleanup, live/death state, unknown run'}));
 } finally {
     await browser.close();
     await new Promise(done => server.close(done));

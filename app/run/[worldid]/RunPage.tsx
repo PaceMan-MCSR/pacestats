@@ -1,23 +1,61 @@
 'use client'
 
-import {TwitchChat, TwitchPlayer} from "react-twitch-embed";
-import type {TwitchPlayerInstance} from "react-twitch-embed";
 import {useRunStore, useRunStoreApi} from "./RunStore";
 import type {WorldSnapshot} from "./RunStore";
 import ResetScroll from "@/app/components/ResetScroll";
 import "../../styles/run.css"
 import RunData from "@/app/run/[worldid]/RunData";
-import {useEffect, useState} from "react";
+import {useCallback, useState} from "react";
 import RunCard from "@/app/run/[worldid]/RunCard";
 import RunButtons from "@/app/run/[worldid]/RunButtons";
 import RunHeader from "@/app/run/[worldid]/RunHeader";
 import {useShallow} from 'zustand/react/shallow';
+import {RunTwitchChat, RunTwitchPlayer} from './RunTwitchPlayer';
+import type {TwitchEmbedFailure, TwitchPlayerHandle} from './RunTwitchPlayer';
+
+function RunVod({video, offset, hasBeenLive}: {video: string; offset?: number; hasBeenLive: boolean}) {
+    const store = useRunStoreApi();
+    const [failure, setFailure] = useState<TwitchEmbedFailure | null>(null);
+    const handleReady = useCallback((player: TwitchPlayerHandle) => {
+        store.setState({vodEmbed: player});
+    }, [store]);
+    const handleDispose = useCallback((player: TwitchPlayerHandle) => {
+        if (store.getState().vodEmbed === player) store.setState({vodEmbed: undefined});
+    }, [store]);
+
+    if (failure) return hasBeenLive ? null : <div className="vod fake">
+        <div className="fakeVod">
+            {failure === 'timeout' ? <p>VOD is private or deleted</p> :
+                <p><a href={`https://www.twitch.tv/videos/${encodeURIComponent(video)}`}>Watch VOD on Twitch</a></p>}
+        </div>
+    </div>;
+
+    return <div className="vod">
+        <div className="noBlack"/>
+        <RunTwitchPlayer id="vod" video={video} offset={offset}
+                         onReady={handleReady} onFailure={setFailure} onDispose={handleDispose}/>
+    </div>;
+}
+
+function RunLive({channel, onReady}: {channel: string; onReady: () => void}) {
+    const [failure, setFailure] = useState<TwitchEmbedFailure | null>(null);
+
+    return <div className="live">
+        {failure ? <div className="fakeVod">
+            <p><a href={`https://www.twitch.tv/${encodeURIComponent(channel)}`}>Watch stream on Twitch</a></p>
+        </div> : <RunTwitchPlayer id="live" channel={channel} onReady={onReady} onFailure={setFailure}/>}
+        <div className="chatWrapper">
+            <div className="chat">
+                <RunTwitchChat channel={channel}/>
+            </div>
+        </div>
+    </div>;
+}
 
 export default function RunPage({params, initialWorld}: {
     params: { worldid: string },
     initialWorld: WorldSnapshot,
 }) {
-    const store = useRunStoreApi();
     const isLive = useRunStore(state => state.isLive);
     const isLoading = useRunStore(state => state.isLoading);
     // Polling changes bookkeeping fields even when the visible run is unchanged.
@@ -27,34 +65,8 @@ export default function RunPage({params, initialWorld}: {
         vodOffset: state.data.vodOffset,
         twitch: state.data.twitch,
     }));
-    const [vodFailed, setVodFailed] = useState(false)
     const [hasBeenLive, setHasBeenLive] = useState(false)
-
-    const handleVod = (e: TwitchPlayerInstance) => {
-        store.setState({
-            vodEmbed: e
-        })
-    };
-
-    useEffect(() => {
-        if(!isLoading && data?.vodId){
-            const timer = setTimeout(() => {
-                const state = store.getState()
-                if(!state.isLive && state.data && state.data.vodId && !state.vodEmbed){
-                    console.log("Loading VOD failed after 10 seconds")
-                    setVodFailed(true)
-                }
-            }, 10000)
-            return () => clearTimeout(timer);
-        }
-    }, [isLoading, data?.vodId, store])
-
-    const handleLive = (e: TwitchPlayerInstance) => {
-        store.setState({
-            liveEmbed: e
-        })
-        setHasBeenLive(true)
-    };
+    const handleLive = useCallback(() => setHasBeenLive(true), []);
 
     if(isLoading || data === undefined){
         return (<main className="main world">
@@ -102,32 +114,11 @@ export default function RunPage({params, initialWorld}: {
                 <RunData params={params} initialWorld={initialWorld}/>
                 <div className="row">
                     <div className="col-12 twitchWrapper">
-                        {!vodFailed && !isLive && data.vodId && (
-                            <div className="vod">
-                                <div className="noBlack"></div>
-                                <TwitchPlayer id={"vod"} video={data.vodId} time={data.vodOffset}
-                                              width={"100%"} height={"100%"}
-                                              autoplay={true} muted onReady={handleVod} />
-                            </div>
-                        )}
-                        {!isLive && !hasBeenLive && vodFailed && (
-                            <div className="vod fake">
-                                <div className="fakeVod">
-                                    <p>VOD is private or deleted</p>
-                                </div>
-                            </div>
+                        {!isLive && data.vodId && (
+                            <RunVod key={data.vodId} video={String(data.vodId)} offset={data.vodOffset} hasBeenLive={hasBeenLive}/>
                         )}
                         {isLive && data.twitch && (
-                            <div className="live">
-                                <TwitchPlayer id={"live"} channel={data.twitch}
-                                              width={"100%"} height={"100%"}
-                                              muted onReady={handleLive} />
-                                <div className="chatWrapper">
-                                    <div className="chat">
-                                        <TwitchChat channel={data.twitch} darkMode={true} height={"100%"} width={"100%"} />
-                                    </div>
-                                </div>
-                            </div>
+                            <RunLive key={data.twitch} channel={data.twitch} onReady={handleLive}/>
                         )}
                     </div>
                 </div>
