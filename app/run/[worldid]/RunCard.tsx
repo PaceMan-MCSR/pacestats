@@ -8,11 +8,11 @@ import {useRunStore} from "@/app/run/[worldid]/RunStore";
 import PendingLink from "@/app/components/PendingLink";
 import {useShallow} from 'zustand/react/shallow';
 import {memo} from 'react';
-import type {TwitchPlayerInstance} from 'react-twitch-embed';
+import type {TwitchPlayerHandle} from './RunTwitchPlayer';
 
 const CardLine = memo(function CardLine({value, rta, vodOffset, hasVod, embed, split}: {
     value: number | null, rta: number | null, vodOffset: number, hasVod: boolean,
-    embed: TwitchPlayerInstance | undefined, split: string,
+    embed: Pick<TwitchPlayerHandle, 'seek'> | undefined, split: string,
 }) {
     if(value == null){
         return null
@@ -69,9 +69,7 @@ export default function RunCard() {
 
     return (
         <div className="run-card">
-            <div className="card-bg" style={{
-                background: `linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2)), url('/stats/backgrounds/${last.split}.webp')`
-            }}/>
+            <img className="card-bg" src={`/stats/backgrounds/${last.split}.webp`} width={580} height={360} alt=""/>
             <div className="staticWrapper">
                 {hasVodEmbed && (
                     <div>

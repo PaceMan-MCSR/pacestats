@@ -4,7 +4,7 @@ import {createContext, useContext, useState} from 'react';
 import type {ReactNode} from 'react';
 import {createStore} from 'zustand/vanilla';
 import {useStore} from 'zustand';
-import type {TwitchPlayerInstance} from "react-twitch-embed";
+import type {TwitchPlayerHandle} from './RunTwitchPlayer';
 
 export type WorldSnapshot = {
     data: any;
@@ -18,8 +18,7 @@ interface RunState {
     isLive: boolean
     isLoading: boolean
     dying: boolean
-    vodEmbed: TwitchPlayerInstance | undefined
-    liveEmbed: TwitchPlayerInstance | undefined
+    vodEmbed: Pick<TwitchPlayerHandle, 'seek'> | undefined
 }
 
 const createRunStore = (initialWorld: WorldSnapshot) => createStore<RunState>()(() => ({
@@ -28,7 +27,6 @@ const createRunStore = (initialWorld: WorldSnapshot) => createStore<RunState>()(
     isLoading: false,
     dying: false,
     vodEmbed: undefined,
-    liveEmbed: undefined,
 }));
 
 const RunStoreContext = createContext<ReturnType<typeof createRunStore> | null>(null);

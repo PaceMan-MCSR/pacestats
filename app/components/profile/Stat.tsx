@@ -5,6 +5,8 @@ import { useContext, useState } from "react";
 import { UserColoursContext } from "@/app/contexts";
 import { colourVars, customClass } from "@/app/components/customColours";
 
+const rankLabel = (rank: number) => rank === -1 ? "" : ` (#${rank})`;
+
 export function Stat({category, headUrl, name, days, data}: {
     category: string,
     headUrl: string,
@@ -39,11 +41,12 @@ export function Stat({category, headUrl, name, days, data}: {
                 </h5>
             </div>
         )}
-        <p>Quantity: {count.value} {count.ranking !== -1 ? ("(#" + count.ranking + ")") : ""}</p>
-        <p>Average: {formatTime(avg.value, false)} {avg.ranking !== -1 ? ("(#" + avg.ranking + ")") : ""}</p>
-        <p>Fastest: {formatTime(fastest.value)} {fastest.ranking !== -1 ? ("(#" + fastest.ranking + ")") : ""}</p>
+        {/* Single text children let React update the paragraph after a translator wraps its text. */}
+        <p>{`Quantity: ${count.value}${rankLabel(count.ranking)}`}</p>
+        <p>{`Average: ${formatTime(avg.value, false)}${rankLabel(avg.ranking)}`}</p>
+        <p>{`Fastest: ${formatTime(fastest.value)}${rankLabel(fastest.ranking)}`}</p>
         {conversion !== undefined && (
-            <p>Conversion: {conversion.value.toFixed(1)}% {conversion.ranking !== -1 ? ("(#" + conversion.ranking + ")") : ""}</p>
+            <p>{`Conversion: ${conversion.value.toFixed(1)}%${rankLabel(conversion.ranking)}`}</p>
         )}
     </div>
 }

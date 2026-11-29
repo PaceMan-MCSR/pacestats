@@ -6,7 +6,7 @@ import { CoalescedBroadcasts } from './coalesced-broadcasts.mjs';
 import { HeartbeatWheel } from './heartbeat-wheel.mjs';
 import { SnapshotBroker } from './snapshot-broker.mjs';
 import { SnapshotDelivery } from './snapshot-delivery.mjs';
-import { createSnapshotFetcher, parseSnapshotSubscription } from './snapshot-subscription.mjs';
+import { createQuietRevisionFetcher, createSnapshotFetcher, parseSnapshotSubscription } from './snapshot-subscription.mjs';
 
 dotenv.config({ path: process.env.DOTENV_CONFIG_PATH || '.env.local' });
 
@@ -34,11 +34,14 @@ const pendingBroadcasts = new CoalescedBroadcasts(broadcast, coalesceMs, {
 });
 const heartbeat = new HeartbeatWheel();
 const snapshotDelivery = new SnapshotDelivery(send);
+const snapshotProvider = {
+    endpoint: process.env.WS_SNAPSHOT_ENDPOINT || 'http://127.0.0.1:5050/stats/api/obsSnapshot/',
+    token: process.env.WS_TOKEN,
+};
+const quietRevisions = process.env.WS_OBS_NETHER_REVISIONS === 'true';
 const snapshots = new SnapshotBroker({
-    fetchSnapshot: createSnapshotFetcher({
-        endpoint: process.env.WS_SNAPSHOT_ENDPOINT || 'http://127.0.0.1:5050/stats/api/obsSnapshot/',
-        token: process.env.WS_TOKEN,
-    }),
+    fetchSnapshot: createSnapshotFetcher({...snapshotProvider, quietRevisions}),
+    fetchQuietRevisions: quietRevisions ? createQuietRevisionFetcher(snapshotProvider) : undefined,
     send: (client, message) => snapshotDelivery.add(client, message),
     onError: (error) => console.error('Overlay snapshot unavailable:', error.message),
 });

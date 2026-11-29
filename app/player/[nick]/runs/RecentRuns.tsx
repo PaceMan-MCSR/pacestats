@@ -2,14 +2,15 @@
 
 import RelativeTimer from "@/app/components/profile/RelativeTimer";
 import { formatIfNotNull } from "@/app/utils";
-import { useRouter } from "next/navigation";
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import type {ReactNode} from "react";
 import BastionFort from "@/app/components/BastionFort";
 import RunFilters from "@/app/components/RunFilters";
 import {formatExactTime, fromNow} from "@/app/components/profile/relativeTime";
 import Link from "next/link";
 import {lastRunHistoryPage, normalizeRunHistoryPagination, RUN_HISTORY_MAX_PAGE, RUN_HISTORY_PAGE_SIZES} from "@/app/player/runHistoryLimits";
 import type {RunHistoryPaginationModel} from "@/app/player/runHistoryLimits";
+import {usePrefetchIntent} from "@/app/components/useIntentLink";
 
 type RunFilter = {
     column: string;
@@ -33,18 +34,12 @@ const PAGE_CACHE_TTL_MS = 30_000;
 const MAX_CACHED_PAGES = 12;
 type GridPaginationModel = RunHistoryPaginationModel;
 
-const SMALL_SCREEN_QUERY = '(max-width: 768px)';
-const subscribeToSmallScreen = (onChange: () => void) => {
-    const query = window.matchMedia(SMALL_SCREEN_QUERY);
-    query.addEventListener('change', onChange);
-    return () => query.removeEventListener('change', onChange);
-};
-// False on the server and for the first client render, like MUI's hook.
-const useSmallScreen = () => useSyncExternalStore(
-    subscribeToSmallScreen,
-    () => window.matchMedia(SMALL_SCREEN_QUERY).matches,
-    () => false
-);
+function RunHistoryLink({id, children}: {id: number; children: ReactNode}) {
+    const {intent, intentProps} = usePrefetchIntent();
+    return <Link className="fastRunsGridRow" role="row" href={`/run/${id}`} prefetch={intent} {...intentProps}>
+        {children}
+    </Link>;
+}
 
 // Plain controls in place of MUI's TablePagination, which brought its Select,
 // Menu, Modal and Popover (about 100 KB) to this page.
@@ -105,12 +100,11 @@ const RUN_TIME_FIELDS = [
     'first_portal', 'stronghold', 'end', 'finish',
 ] as const;
 
-const prepareRunForDisplay = (run: any, gridIndex: number) => {
+const prepareRunForDisplay = (run: any) => {
     const lastUpdated = typeof run.lastUpdated === 'string' ? new Date(run.lastUpdated) : run.lastUpdated;
     const start = Number(lastUpdated) / 1000;
     return {
         ...run,
-        _gridId: gridIndex,
         lastUpdated,
         _relativeDate: fromNow(start)
             .replace("minutes", "mins")
@@ -132,7 +126,6 @@ export default function RecentRuns({uuid, bf, initialPaginationModel, initialSor
     initialRuns?: {rows: any[], rowCount: number} | null,
 }) {
 
-    const router = useRouter();
     const [paginationModel, setPaginationModel] = useState<GridPaginationModel>(() => normalizeRunHistoryPagination(initialPaginationModel));
 
     useEffect(() => {
@@ -366,7 +359,6 @@ export default function RecentRuns({uuid, bf, initialPaginationModel, initialSor
         setSort({column: 'date', direction: 'desc'});
     }, [sort.column]);
 
-    const small = useSmallScreen();
     const fastColumns = React.useMemo(() => [
         {field: 'date', label: 'Date', icon: null},
         {field: 'nether', label: 'Nether', icon: '/stats/nether.webp'},
@@ -436,9 +428,8 @@ export default function RecentRuns({uuid, bf, initialPaginationModel, initialSor
                                 : ''}`}
                             onClick={() => changeSort(column.field)}
                         >
-                            {small && column.icon
-                                ? <img src={column.icon} alt={column.label} className="icon"/>
-                                : <span>{column.label}</span>}
+                            {column.icon && <img src={column.icon} alt="" className="icon fastRunsColumnIcon" loading="lazy"/>}
+                            <span className={column.icon ? 'fastRunsColumnLabel' : undefined}>{column.label}</span>
                             <span
                                 className={`fastRunsSortIndicator${sort.column === column.field ? ' active' : ''}`}
                                 aria-hidden="true"
@@ -449,14 +440,7 @@ export default function RecentRuns({uuid, bf, initialPaginationModel, initialSor
             </div>
             <div role="rowgroup">
                 {rows.map((run) => (
-                    <Link
-                        className="fastRunsGridRow"
-                        role="row"
-                        href={`/run/${run.id}`}
-                        prefetch={false}
-                        key={run._gridId}
-                        onMouseEnter={() => router.prefetch(`/run/${run.id}`)}
-                    >
+                    <RunHistoryLink id={run.id} key={run.id}>
                         {fastColumns.map((column) => {
                             if (column.field === 'date') {
                                 const start = Number(run.lastUpdated) / 1000;
@@ -472,7 +456,7 @@ export default function RecentRuns({uuid, bf, initialPaginationModel, initialSor
                                 {run._formattedTimes[column.field]}
                             </div>;
                         })}
-                    </Link>
+                    </RunHistoryLink>
                 ))}
                 {!isLoading && rows.length === 0 && <div className="fastRunsGridEmpty">No rows</div>}
             </div>

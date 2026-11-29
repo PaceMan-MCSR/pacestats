@@ -1,11 +1,16 @@
 import {createHash, timingSafeEqual} from "node:crypto";
 import {NextRequest, NextResponse} from "next/server";
-import {observeApiRequest} from "@/app/telemetry.server";
+import {annotateApiRejection, observeApiRequest} from "@/app/telemetry.server";
 
 export const MAX_LOOKBACK_DAYS = 90;
 export const MAX_LOOKBACK_HOURS = MAX_LOOKBACK_DAYS * 24;
 
-export class ApiInputError extends Error {}
+export class ApiInputError extends Error {
+    constructor(message: string, public readonly field?: string) {
+        super(message);
+    }
+}
+class ApiBusyError extends Error {}
 
 interface IntegerOptions {
     defaultValue?: number;
@@ -22,15 +27,15 @@ export const integerParam = (
     const raw = params.get(name);
     if (raw === null || raw === "") {
         if (options.defaultValue !== undefined) return options.defaultValue;
-        throw new ApiInputError(`Missing ${name}`);
+        throw new ApiInputError(`Missing ${name}`, name);
     }
-    if (!/^-?\d+$/.test(raw.trim())) throw new ApiInputError(`${name} must be an integer`);
+    if (!/^-?\d+$/.test(raw.trim())) throw new ApiInputError(`${name} must be an integer`, name);
     const value = Number(raw);
-    if (!Number.isSafeInteger(value)) throw new ApiInputError(`${name} is outside the supported range`);
-    if (options.min !== undefined && value < options.min) throw new ApiInputError(`${name} must be at least ${options.min}`);
-    if (options.max !== undefined && value > options.max) throw new ApiInputError(`${name} must be at most ${options.max}`);
+    if (!Number.isSafeInteger(value)) throw new ApiInputError(`${name} is outside the supported range`, name);
+    if (options.min !== undefined && value < options.min) throw new ApiInputError(`${name} must be at least ${options.min}`, name);
+    if (options.max !== undefined && value > options.max) throw new ApiInputError(`${name} must be at most ${options.max}`, name);
     if (options.allowed && !options.allowed.includes(value)) {
-        throw new ApiInputError(`${name} must be one of ${options.allowed.join(", ")}`);
+        throw new ApiInputError(`${name} must be one of ${options.allowed.join(", ")}`, name);
     }
     return value;
 };
@@ -51,15 +56,15 @@ export const stringParam = (
     if (raw === null) {
         if (options.defaultValue !== undefined) return options.defaultValue;
         if (!options.required) return "";
-        throw new ApiInputError(`Missing ${name}`);
+        throw new ApiInputError(`Missing ${name}`, name);
     }
     const value = raw.trim();
-    if (options.required && value.length === 0) throw new ApiInputError(`Missing ${name}`);
+    if (options.required && value.length === 0) throw new ApiInputError(`Missing ${name}`, name);
     if (options.maxLength !== undefined && value.length > options.maxLength) {
-        throw new ApiInputError(`${name} must be at most ${options.maxLength} characters`);
+        throw new ApiInputError(`${name} must be at most ${options.maxLength} characters`, name);
     }
     if (options.allowed && !options.allowed.includes(value)) {
-        throw new ApiInputError(`${name} must be one of ${options.allowed.join(", ")}`);
+        throw new ApiInputError(`${name} must be one of ${options.allowed.join(", ")}`, name);
     }
     return value;
 };
@@ -69,7 +74,7 @@ export const booleanParam = (params: URLSearchParams, name: string, defaultValue
     if (raw === null || raw === "") return defaultValue;
     if (raw === "true") return true;
     if (raw === "false") return false;
-    throw new ApiInputError(`${name} must be true or false`);
+    throw new ApiInputError(`${name} must be true or false`, name);
 };
 
 export const listParam = (
@@ -81,9 +86,9 @@ export const listParam = (
     const raw = params.get(name);
     if (!raw) return [];
     const items = raw.split(",").map((item) => item.trim()).filter(Boolean);
-    if (items.length > maxItems) throw new ApiInputError(`${name} supports at most ${maxItems} entries`);
+    if (items.length > maxItems) throw new ApiInputError(`${name} supports at most ${maxItems} entries`, name);
     if (items.some((item) => item.length > maxItemLength)) {
-        throw new ApiInputError(`${name} entries must be at most ${maxItemLength} characters`);
+        throw new ApiInputError(`${name} entries must be at most ${maxItemLength} characters`, name);
     }
     return items;
 };
@@ -134,6 +139,7 @@ export const validationErrorResponse = (error: unknown) => {
         );
     }
     if (!(error instanceof ApiInputError)) return null;
+    annotateApiRejection("validation", error.field);
     return NextResponse.json(
         {error: error.message},
         {status: 400, headers: {"Cache-Control": "private, no-store"}}
@@ -179,28 +185,40 @@ const MAX_RATE_LIMIT_BUCKETS = 10_000;
 const activeRequests = apiRuntime.__paceStatsActiveRequests ?? new Map<string, number>();
 apiRuntime.__paceStatsActiveRequests = activeRequests;
 
-/** Bound cold work before a route checks out DB connections or allocates rows. */
+/** Apply a shared limit at the loader so cached reads and joins use no slots. */
+export const withApiLoadLimit = async <T>(namespace: string, concurrent: number, load: () => Promise<T>): Promise<T> => {
+    const active = activeRequests.get(namespace) ?? 0;
+    if (active >= concurrent) throw new ApiBusyError();
+    activeRequests.set(namespace, active + 1);
+    try {
+        return await load();
+    } finally {
+        const remaining = (activeRequests.get(namespace) ?? 1) - 1;
+        if (remaining > 0) activeRequests.set(namespace, remaining);
+        else activeRequests.delete(namespace);
+    }
+};
+
 export const withApiRequest = (
     namespace: string,
     handler: (request: NextRequest) => Promise<Response>,
-    options: {limit?: number; concurrent?: number} = {}
+    options: {limit?: number; concurrent?: number; rateLimitNamespace?: string} = {}
 ) => observeApiRequest(namespace, async (request: NextRequest): Promise<Response> => {
-    const limited = rateLimit(request, {namespace, limit: options.limit ?? 120, windowMs: 60_000});
+    const limited = rateLimit(request, {namespace: options.rateLimitNamespace ?? namespace, limit: options.limit ?? 120, windowMs: 60_000});
     if (limited) return limited;
-    const active = activeRequests.get(namespace) ?? 0;
-    if (options.concurrent !== undefined && active >= options.concurrent) {
-        return NextResponse.json({error: "This endpoint is busy. Please retry shortly."},
-            {status: 429, headers: {"Cache-Control": "private, no-store", "Retry-After": "1"}});
-    }
-    activeRequests.set(namespace, active + 1);
     try {
-        return await handler(request);
+        return await (options.concurrent === undefined
+            ? handler(request)
+            : withApiLoadLimit(namespace, options.concurrent, () => handler(request)));
     } catch (error) {
+        if (error instanceof ApiBusyError) {
+            annotateApiRejection("concurrency");
+            return NextResponse.json({error: "This endpoint is busy. Please retry shortly."},
+                {status: 429, headers: {"Cache-Control": "private, no-store", "Retry-After": "1"}});
+        }
         const response = validationErrorResponse(error);
         if (response) return response;
         throw error;
-    } finally {
-        activeRequests.set(namespace, Math.max(0, (activeRequests.get(namespace) ?? 1) - 1));
     }
 });
 
@@ -238,6 +256,7 @@ export const rateLimit = (
     }
 
     if (bucket.count <= options.limit) return null;
+    annotateApiRejection("rate_limit");
     const retryAfterSeconds = Math.max(1, Math.ceil((bucket.resetAt - now) / 1_000));
     return NextResponse.json(
         {error: "Too many requests"},

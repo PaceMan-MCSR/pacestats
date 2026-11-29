@@ -93,6 +93,20 @@ async function main() {
         fail = false;
         assert.equal((await seed())?.data.nether.count, 2);
         assert.equal(queries - beforeFailure, 2, "A failed seed never prevents immediate retry");
+
+        hold();
+        const beforeSlowRead = queries;
+        const slowSeed = seed(98);
+        await untilQueries(beforeSlowRead + 1);
+        const background = [...pending.values()][0];
+        assert.ok(background);
+        assert.equal(await slowSeed, undefined, "Slow SQL lets the page render before the seed is ready");
+        assert.equal(pending.size, 1, "Timed-out callers leave the bounded read running");
+        release();wait = undefined;
+        assert.equal((await background)?.data.nether.count, 2);
+        assert.equal((await seed(98))?.data.nether.count, 2, "A later request can reuse the completed seed");
+        assert.equal(queries, beforeSlowRead + 1);
+
         recent.clear();
         hold();
         const beforePressure = queries;
@@ -126,6 +140,7 @@ async function main() {
         const beforeNames = queries;
         const raw = await initialOverlayData("combinedStats", "One,Two", settings(), false);
         const escaped = await initialOverlayData("combinedStats", "One%2CTwo", settings(), false);
+        assert.ok(raw);
         assert.deepEqual(escaped, raw);
         assert.deepEqual(raw.data.nether, {count: 0, avg: "0:00"});
         assert.equal(queries, beforeNames);assert.equal(recent.size, 1);
@@ -133,6 +148,6 @@ async function main() {
     } finally {
         release();pool.getConnection = acquire;Date.now = originalNow;
     }
-    console.log("OBS initial HTML data: demo skip, shared reads, exact two-second TTL, 64-entry LRU, bounded overload, uncached failures/oversize, live-cache bypass and encoded/raw combined-name parity pass");
+    console.log("OBS initial HTML data: demo skip, shared reads, exact two-second TTL, 64-entry LRU, wait deadline, bounded overload, uncached failures/oversize, live-cache bypass and encoded/raw combined-name parity pass");
 }
 main().then(() => process.exit(0), error => {console.error(error);process.exit(1);});

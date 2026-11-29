@@ -43,6 +43,7 @@
     height: 360px;
     border-radius: 16px;
     z-index: 0;
+    filter: brightness(0.8);
 }
 
 .card-line-wrapper {

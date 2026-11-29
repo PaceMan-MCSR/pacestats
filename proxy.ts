@@ -1,4 +1,5 @@
 import {NextRequest, NextResponse} from "next/server";
+import {RECENT_RUNS_REQUESTS_PER_MINUTE} from "@/app/api/getRecentRuns/rateLimit";
 
 type Bucket = {count: number; resetAt: number; lastSeen: number};
 const runtime = globalThis as typeof globalThis & {__paceStatsApiLimits?: Map<string, Bucket>};
@@ -13,6 +14,7 @@ const tiers: Array<{match: RegExp; limit: number}> = [
     {match: /\/api\/getAllUsers\/?$/, limit: 90},
     {match: /\/api\/(?:submitStats|searchPlayers|getPlayerRuns|getAAPlayerRuns)\/?$/, limit: 120},
     {match: /\/api\/(?:getLeaderboard|getFastest|getWorld)\/?$/, limit: 240},
+    {match: /\/api\/getRecentRuns\/?$/, limit: RECENT_RUNS_REQUESTS_PER_MINUTE},
 ];
 
 function clientIp(request: NextRequest) {

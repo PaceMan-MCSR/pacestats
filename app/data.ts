@@ -1574,14 +1574,26 @@ export async function fetchAALeaderboardsFromRedis(days = 30) {
     return JSON.parse(jsonString as string)[0] ?? null;
 }
 
-export const getLiveRuns = async () => {
-    const res = await fetch(process.env.LIVERUNS_ENDPOINT as string, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(3_000),
-    })
-    if (!res.ok) throw new Error(`Live runs request failed with ${res.status}`);
-    return await res.json()
-}
+export const getLiveRuns = async (): Promise<any[] | null> => {
+    try {
+        const res = await fetch(process.env.LIVERUNS_ENDPOINT as string, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(3_000),
+        });
+        if (!res.ok) {
+            await res.body?.cancel();
+            console.warn(`Live runs request failed with HTTP ${res.status}`);
+            return null;
+        }
+        const runs: unknown = await res.json();
+        if (Array.isArray(runs)) return runs;
+    } catch {
+        // The successful feed and temporary unavailability share the same
+        // five-second cache, avoiding a new upstream request for every run.
+    }
+    console.warn("Live runs feed is temporarily unavailable");
+    return null;
+};
 
 export const getWorldLiveData = async (worldId: string) => {
     const storedData = await getCached(getWorld, "getWorld", worldId);
@@ -1597,18 +1609,15 @@ export const getWorldLiveData = async (worldId: string) => {
         data.liveStatusUnknown = false;
         return data;
     }
-    const liveRuns = await getCached(getLiveRuns, "getLiveRuns").catch((error) => {
-        console.error("Unable to load live runs:", error);
-        return null;
-    });
-    if (liveRuns === null) {
+    const liveRuns: any[] | null = await getCached(getLiveRuns, "getLiveRuns");
+    const run = liveRuns?.find(item => item?.worldId === data.data.worldId);
+    if (liveRuns === null || (run && (!Array.isArray(run.eventList) || run.eventList.some((event: any) => !event)))) {
         data.isLive = false;
         data.liveStatusUnknown = true;
         return data;
     }
     data.liveStatusUnknown = false;
     if(data){
-        const run = liveRuns.find((run: any) => run.worldId === data.data.worldId)
         data.isLive = !!run && !run.isCheated && !run.isHidden
         if(run){
             data.data = {
@@ -2252,7 +2261,9 @@ export const getLatestRun = async (uuid: string) => {
 export const getAllPlayerRunsByPeriod = async (uuid: string, days: number, limit : number = 9999999, liveOnly: boolean = false) => {
     const safeDays = boundedInteger(days, 30, 1, MAX_LOOKBACK_DAYS);
     const safeLimit = boundedInteger(limit, MAX_STATS_ROWS_PER_PLAYER, 1, MAX_STATS_ROWS_PER_PLAYER);
-    let query = `SELECT id, nether, bastion, fortress, first_portal, stronghold, end, finish, 
+    // The global time index can scan other players' runs before reaching LIMIT.
+    // Excluding it lets MySQL use the player/time index to limit the scan by UUID.
+    let query = `SELECT /*+ NO_INDEX(pace insertTime) */ id, nether, bastion, fortress, first_portal, stronghold, end, finish,
         lootBastion, obtainObsidian, obtainCryingObsidian, obtainRod,
         UNIX_TIMESTAMP(insertTime) AS time, UNIX_TIMESTAMP(lastUpdated) AS updatedTime, UNIX_TIMESTAMP(realUpdated) AS realUpdated
         FROM pace WHERE uuid=? AND insertTime >= NOW() - INTERVAL ? DAY ORDER BY insertTime DESC, id DESC LIMIT ?;`;
@@ -2268,6 +2279,9 @@ export const getAllPlayerRunsByPeriod = async (uuid: string, days: number, limit
     )
     return rows
 }
+
+export const getCachedRecentPlayerRuns = (uuid: string, days: number, limit: number) =>
+    getCached(getAllPlayerRunsByPeriod, "getAllPlayerRunsByPeriod", uuid, Math.min(days, MAX_LOOKBACK_DAYS), limit);
 
 const singleSplitColumns = {
     nether: "nether", bastion: "bastion", fortress: "fortress, obtainRod",
@@ -2289,33 +2303,45 @@ export const getSplitRunsByPeriod = async (uuid: string, days: number, split: st
     return rows;
 };
 
-export const getNethersByPeriod = async (uuid: string, days: number, limit : number = 9999999, liveOnly: boolean = false) => {
+export const getNethersByPeriod = async (uuid: string, days: number, limit = 9_999_999, liveOnly = false,
+    earliest?: number, connection?: mysql.PoolConnection) => {
     const safeDays = boundedInteger(days, 30, 1, MAX_LOOKBACK_DAYS);
     const safeLimit = boundedInteger(limit, MAX_STATS_ROWS_PER_PLAYER, 1, MAX_STATS_ROWS_PER_PLAYER);
-    let query = `SELECT nether, UNIX_TIMESTAMP(insertTime) AS time FROM pace WHERE uuid=? AND insertTime >= NOW() - INTERVAL ? DAY ORDER BY insertTime DESC, id DESC LIMIT ?;`;
-    if(liveOnly){
-        query = `SELECT nether, UNIX_TIMESTAMP(insertTime) AS time FROM pace WHERE uuid=? AND twitch IS NOT NULL AND insertTime >= NOW() - INTERVAL ? DAY ORDER BY insertTime DESC, id DESC LIMIT ?;`;
-    }
-    const [rows, fields] = await (await getConn()).execute(
-        query,
-        [uuid, mysqlIntegerParam(safeDays), mysqlIntegerParam(safeLimit)]
-    )
-    return rows
+    // Fresh OBS requests know their exact cutoff. Keep the indexed wall-clock
+    // bound broad around offset transitions, then filter by the Unix instant.
+    const cutoff = earliest === undefined ? "" : "AND insertTime >= FROM_UNIXTIME(?) AND UNIX_TIMESTAMP(insertTime) >= ?";
+    const values = [uuid, mysqlIntegerParam(safeDays)];
+    if (earliest !== undefined) values.push(String(Math.max(0, earliest - COMBINED_ZONE_SLACK_SECONDS)), String(earliest));
+    values.push(mysqlIntegerParam(safeLimit));
+    const sql = `SELECT nether, UNIX_TIMESTAMP(insertTime) AS time FROM pace
+         WHERE uuid=? AND insertTime >= NOW() - INTERVAL ? DAY ${liveOnly ? "AND twitch IS NOT NULL" : ""} ${cutoff}
+         ORDER BY insertTime DESC, id DESC LIMIT ?;`;
+    const [rows] = connection
+        ? await executeOnConnection<any[]>(connection, sql, values)
+        : await executeDb<any[]>(sql, values);
+    return rows;
 }
 
+type SessionNetherOptions = {fresh?: boolean; includeNph?: boolean};
+
+// The oldest included row remains eligible at equality.
+const netherExpiry = (lastTime: number, hours: number) => Math.floor((lastTime + hours * 3_600) * 1_000) + 1;
+
 /** Shared session-overlay projection; fresh snapshots bypass the API row caches. */
-export const getSessionNethers = async (
+const readSessionNethers = async (
     uuid: string,
     hours: number,
     hoursBetween: number,
     liveOnly = false,
     dp = 0,
-    options: {fresh?: boolean; includeNph?: boolean} = {}
+    options: SessionNetherOptions = {},
+    connection?: mysql.PoolConnection
 ) => {
     const days = Math.ceil(hours / 24);
+    const oldest = Date.now() / 1000 - hours * 60 * 60;
     const initialLimit = hoursBetween >= hours ? MAX_STATS_ROWS_PER_PLAYER : SESSION_PAGE_ROWS;
     const readRows = (limit: number): Promise<any[]> => options.fresh
-        ? getNethersByPeriod(uuid, days, limit, liveOnly) as Promise<any[]>
+        ? getNethersByPeriod(uuid, days, limit, liveOnly, Math.ceil(oldest), connection)
         : getCached(getNethersByPeriod, "getNethersByPeriod", uuid, days, limit, liveOnly);
     const walkRows = (runs: any[]) => {
         let lastTime = 0;
@@ -2323,14 +2349,14 @@ export const getSessionNethers = async (
         let stopped = false;
         for (const run of runs) {
             if ((lastTime > 0 && lastTime - run.time > 60 * 60 * hoursBetween)
-                || Date.now() / 1000 - run.time > 60 * 60 * hours) {
+                || run.time < oldest) {
                 stopped = true;
                 break;
             }
             times.push(run.nether);
             lastTime = run.time;
         }
-        return {times, stopped};
+        return {times, stopped, lastTime};
     };
     let runs = await readRows(initialLimit);
     let walk = walkRows(runs);
@@ -2341,14 +2367,84 @@ export const getSessionNethers = async (
     }
     const count = walk.times.length;
     if (count === 0) {
-        return {count: 0, avg: dp > 0 ? `0:00.${"0".repeat(dp)}` : "0:00", rnph: 0, uuid};
+        return {data: {count: 0, avg: dp > 0 ? `0:00.${"0".repeat(dp)}` : "0:00", rnph: 0, uuid}, expiresAt: null};
     }
     const avg = formatDecimals(calculateAvg(walk.times), dp);
-    if (options.includeNph === false) return {count, avg, rnph: 0, uuid};
-    const nph = options.fresh
-        ? await getNPH(uuid, hours, hoursBetween, liveOnly)
-        : await getCached(getNPH, "getNPH", uuid, hours, hoursBetween, liveOnly);
-    return {count, avg, rnph: nph.rnph, uuid};
+    const expiresAt = netherExpiry(walk.lastTime, hours);
+    if (options.includeNph === false) {
+        return {data: {count, avg, rnph: 0, uuid}, expiresAt};
+    }
+    if (options.fresh) {
+        const {data: nph, expiresAt: trackerExpiry} = await readNPH(uuid, hours, hoursBetween, liveOnly, connection);
+        return {data: {count, avg, rnph: nph.rnph, uuid},
+            expiresAt: trackerExpiry === null ? expiresAt : Math.min(expiresAt, trackerExpiry)};
+    }
+    const nph = await getCached(getNPH, "getNPH", uuid, hours, hoursBetween, liveOnly);
+    return {data: {count, avg, rnph: nph.rnph, uuid}, expiresAt: null};
+};
+
+export const getSessionNethers = async (
+    uuid: string,
+    hours: number,
+    hoursBetween: number,
+    liveOnly = false,
+    dp = 0,
+    options: SessionNetherOptions = {}
+) => (await readSessionNethers(uuid, hours, hoursBetween, liveOnly, dp, options)).data;
+
+export type ObsNetherQuiet = {epoch: string; revision: string; expiresAt: number | null};
+
+export const readObsNetherRevisions = async (uuids: string[], includeNph: boolean, connection?: mysql.PoolConnection) => {
+    const keys = ["", ...new Set(uuids)];
+    const where = `WHERE uuid IN (${keys.map(() => "?").join(",")}) AND @@session.time_zone = '+00:00'`;
+    const base = `SELECT uuid, token, 0 AS tracker FROM obs_nether_revisions ${where}`;
+    const execute = (sql: string, values: string[]) => connection
+        ? executeOnConnection<mysql.RowDataPacket[]>(connection, sql, values)
+        : executeDb<mysql.RowDataPacket[]>(sql, values);
+    // Independently deployed tracker tables are optional even when the base
+    // revision capability is available.
+    const [rows] = includeNph
+        ? await execute(`${base} UNION ALL SELECT uuid, token, 1 AS tracker FROM obs_nph_revisions ${where}`, [...keys, ...keys])
+            .catch(() => execute(base, keys))
+        : await execute(base, keys);
+    const revisions = new Map<string, string>();
+    const trackerRevisions = new Map<string, string>();
+    for (const {uuid, token, tracker} of rows) {
+        (tracker === 1 ? trackerRevisions : revisions).set(uuid.toLowerCase(), token);
+    }
+    const epoch = revisions.get("") ?? null;
+    const trackerEpoch = trackerRevisions.get("");
+    const nphEpoch = epoch && trackerEpoch ? `${epoch}:${trackerEpoch}` : null;
+    const tokenFor = (uuid: string, withNph: boolean) => {
+        const key = uuid.toLowerCase();
+        const baseToken = revisions.get(key) ?? "0";
+        return withNph ? `${baseToken}:${trackerRevisions.get(key) ?? "0"}` : baseToken;
+    };
+    return {epoch, nphEpoch, tokenFor};
+};
+
+export const getQuietSessionNethers = async (
+    uuid: string, hours: number, hoursBetween: number, liveOnly: boolean, dp: number, includeNph: boolean,
+) => {
+    const connection = await acquireDbConnection();
+    try {
+        // Read the token before the rows on the same UTC checkout. A write
+        // between these statements can cause an extra read but cannot hide a
+        // change, and the normal bounded range scan keeps its query plan.
+        const versions = await readObsNetherRevisions([uuid], includeNph, connection).catch(() => undefined);
+        const {data, expiresAt} = await readSessionNethers(uuid, hours, hoursBetween, liveOnly, dp,
+            {fresh: true, includeNph}, connection);
+        const epoch = includeNph ? versions?.nphEpoch : versions?.epoch;
+        if (!versions || !epoch || (expiresAt !== null && (!Number.isSafeInteger(expiresAt) || expiresAt < 0))) return {data};
+        const quiet: ObsNetherQuiet = {
+            epoch,
+            revision: versions.tokenFor(uuid, includeNph),
+            expiresAt,
+        };
+        return {data, quiet};
+    } finally {
+        releaseDbConnection(connection);
+    }
 };
 
 export const jude = async (uuid: string) => {
@@ -2890,11 +2986,12 @@ export const SESSION_PAGE_ROWS = 1_000;
  * A session ending inside its first page still reports whole-window overflow.
  * Read one sentinel instead of materializing and counting an entire prefix.
  */
-const windowExceedsLimit = async (from: string, values: unknown[], limit: number): Promise<boolean> => {
-    const [rows] = await (await getConn()).execute<any[]>(
-        `SELECT 1 AS overflow ${from} LIMIT 1 OFFSET ?;`,
-        [...values, mysqlIntegerParam(limit)]
-    );
+const windowExceedsLimit = async (from: string, values: unknown[], limit: number, connection?: mysql.PoolConnection): Promise<boolean> => {
+    const sql = `SELECT 1 AS overflow ${from} LIMIT 1 OFFSET ?;`;
+    const params = [...values, mysqlIntegerParam(limit)];
+    const [rows] = connection
+        ? await executeOnConnection<any[]>(connection, sql, params)
+        : await executeDb<any[]>(sql, params);
     return rows.length > 0;
 };
 
@@ -2943,15 +3040,19 @@ const walkNphSession = (rows: any[], safeHoursBetween: number) => {
     return {wallTime, playTime, firstTime, lastTime, nethers, resets, enters, times, stopped};
 };
 
-export const getNPH = async (uuid: string, hours: number, hoursBetween: number, liveOnly: boolean = false) => {
+const readNPH = async (uuid: string, hours: number, hoursBetween: number, liveOnly: boolean, connection?: mysql.PoolConnection) => {
     const safeHours = boundedInteger(hours, 24, 1, MAX_LOOKBACK_DAYS * 24);
     const safeHoursBetween = boundedInteger(hoursBetween, 2, 0, MAX_LOOKBACK_DAYS * 24);
     const windowValues = [uuid, mysqlIntegerParam(safeHours)];
-    const readRows = async (limit: number) => (await (await getConn()).execute<any[]>(
-        `SELECT ${nphColumns} ${nphWindow(liveOnly)}
-        ORDER BY nethers.insertTime DESC, nethers.id DESC LIMIT ?;`,
-        [...windowValues, mysqlIntegerParam(limit)]
-    ))[0];
+    const sql = `SELECT ${nphColumns} ${nphWindow(liveOnly)}
+        ORDER BY nethers.insertTime DESC, nethers.id DESC LIMIT ?;`;
+    const readRows = async (limit: number) => {
+        const values = [...windowValues, mysqlIntegerParam(limit)];
+        const [rows] = connection
+            ? await executeOnConnection<any[]>(connection, sql, values)
+            : await executeDb<any[]>(sql, values);
+        return rows;
+    };
     // A gap at least as wide as the requested window normally cannot end
     // the session early. Read the final cap once rather than decoding1,000
     // rows, then immediately reading those same rows again in a larger page.
@@ -2965,9 +3066,9 @@ export const getNPH = async (uuid: string, hours: number, hoursBetween: number, 
             // live rows are a subset of all the player's nether rows, which
             // the nethers index counts without the join; the join is needed
             // only when that count is itself over the limit.
-            truncated = await windowExceedsLimit(nphCountWindow(false), windowValues, MAX_SESSION_ROWS);
+            truncated = await windowExceedsLimit(nphCountWindow(false), windowValues, MAX_SESSION_ROWS, connection);
             if (liveOnly && truncated) {
-                truncated = await windowExceedsLimit(nphCountWindow(true), windowValues, MAX_SESSION_ROWS);
+                truncated = await windowExceedsLimit(nphCountWindow(true), windowValues, MAX_SESSION_ROWS, connection);
             }
         } else {
             results = await readRows(MAX_SESSION_ROWS + 1);
@@ -2977,7 +3078,7 @@ export const getNPH = async (uuid: string, hours: number, hoursBetween: number, 
     }
 
     if (results.length === 0) {
-        return {
+        return {data: {
             rtanph: 0,
             rnph: 0,
             lnph: 0,
@@ -2990,7 +3091,7 @@ export const getNPH = async (uuid: string, hours: number, hoursBetween: number, 
             seedsPlayed: 0,
             rpe: 0,
             truncated: false
-        };
+        }, expiresAt: null};
     }
 
     const {wallTime, playTime, firstTime, lastTime, nethers, resets, enters, times} = session;
@@ -3001,7 +3102,10 @@ export const getNPH = async (uuid: string, hours: number, hoursBetween: number, 
         elapsedRta = (firstTime - lastTime) * 1000
     }
 
-    return {
+    // SQL NOW() changes on a whole-second boundary. An input at the exact
+    // rolling cutoff continues contributing until the following second.
+    const expiresAt = (Math.floor(lastTime + safeHours * 3_600) + 1) * 1_000;
+    return {data: {
         rtanph: roundNumber(nethers / (elapsedRta / 1000 / 60 / 60)),
         rnph: roundNumber(nethers / (((wallTime + playTime) / 1000) / 60 / 60)),
         lnph: roundNumber(nethers / (playTime / 1000 / 60 / 60)),
@@ -3014,8 +3118,11 @@ export const getNPH = async (uuid: string, hours: number, hoursBetween: number, 
         seedsPlayed: roundNumber((enters / resets) * 100),
         rpe: roundNumber(resets / nethers),
         truncated
-    };
-}
+    }, expiresAt};
+};
+
+export const getNPH = async (uuid: string, hours: number, hoursBetween: number, liveOnly = false) =>
+    (await readNPH(uuid, hours, hoursBetween, liveOnly)).data;
 
 export const submitStats = async (
     uuid: string,
@@ -3029,12 +3136,12 @@ export const submitStats = async (
 ) => {
     let result: mysql.ResultSetHeader;
     try {
-        [result] = await (await getConn()).execute(
+        [result] = await (await getConn()).execute<mysql.ResultSetHeader>(
             `INSERT INTO nethers
                 (uuid, runId, wallTime, playTime, enters, isAccurate, resets, totalResets, netherTime, sceneChanges)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
             [uuid, runId, wallTime, playTime, seedsPlayed, true, resets, totalResets, netherTime, 0]
-        ) as [mysql.ResultSetHeader, mysql.FieldPacket[]];
+        );
     } catch (error: any) {
         // The unique runId index makes retries idempotent. A self-referencing
         // NOT EXISTS check takes InnoDB gap locks and can deadlock concurrent
@@ -3074,6 +3181,8 @@ export const getAllPlayerRunsByHours = async (
     return rows;
 }
 
+export class AccessKeyVerificationUnavailableError extends Error {}
+
 export const getUUIDByAccessKey = async (accessKey: string): Promise<string | null> => {
     try {
         const url = new URL(process.env.GETUSER_ENDPOINT as string);
@@ -3084,6 +3193,7 @@ export const getUUIDByAccessKey = async (accessKey: string): Promise<string | nu
         });
         if (res.status !== 200) {
             await res.body?.cancel();
+            if (![400, 401, 403, 404].includes(res.status)) throw new AccessKeyVerificationUnavailableError();
             return null;
         }
         const data: unknown = await res.json();
@@ -3096,13 +3206,12 @@ export const getUUIDByAccessKey = async (accessKey: string): Promise<string | nu
     } catch {
         // Fetch errors can embed request URLs. Never risk logging the access
         // code that was placed in the upstream query string.
-        console.error("Access-key verification request failed")
-        return null;
+        throw new AccessKeyVerificationUnavailableError("Access-key verification request failed");
     }
 }
 
 export const getRunId = async (uuid: string, worldId: string) => {
-    const [results, fields] = await (await getConn()).execute<any>(
+    const [results] = await executeDb<mysql.RowDataPacket[]>(
         `SELECT id FROM pace WHERE uuid=? AND worldId=? LIMIT 1;`,
         [uuid, worldId]
     );
@@ -3110,7 +3219,7 @@ export const getRunId = async (uuid: string, worldId: string) => {
         return null;
     }
 
-    return results[0].id;
+    return results[0].id as number;
 }
 
 const sessionStatsCategories = [
@@ -3259,42 +3368,30 @@ export const getSessionStats = async (
 }
 
 export const getAllPBs = async () => {
-    // Keep the loose grouped scan compact. Candidate IDs are supplied by the
-    // InnoDB PK suffix of (uuid, finish), then timestamps are fetched in
-    // primary-key batches instead of performing a dependent lookup per player.
-    const usersPromise = getCached(getAllUsers, "getAllUsers");
-    const [candidateRows] = await (await getConn()).execute<any[]>(
-        `SELECT p.id, p.uuid, p.finish
-         FROM pace p
-         INNER JOIN (
-             SELECT uuid, MIN(finish) AS finish
-             FROM pace
-             WHERE finish IS NOT NULL
-             GROUP BY uuid
-         ) best ON best.uuid=p.uuid AND best.finish=p.finish
-         ORDER BY p.uuid ASC, p.id ASC;`,
-    );
+    // The grouped scan still uses (uuid, finish). Read timestamps during the
+    // winner join so the request needs one query and one connection checkout.
+    const [[candidateRows], users] = await Promise.all([
+        executeDb<any[]>(
+            `SELECT p.uuid, p.finish, UNIX_TIMESTAMP(p.insertTime) AS timestamp
+             FROM pace p
+             INNER JOIN (
+                 SELECT uuid, MIN(finish) AS finish
+                 FROM pace
+                 WHERE finish IS NOT NULL
+                 GROUP BY uuid
+             ) best ON best.uuid=p.uuid AND best.finish=p.finish
+             ORDER BY p.uuid ASC, p.id ASC;`,
+        ),
+        getCached(getAllUsers, "getAllUsers"),
+    ]);
     const winners = new Map<string, any>();
     for (const candidate of candidateRows) {
         if (!winners.has(candidate.uuid)) winners.set(candidate.uuid, candidate);
     }
     const results = [...winners.values()];
-    const timestampById = new Map<number, number>();
-    for (let offset = 0; offset < results.length; offset += 500) {
-        const ids = results.slice(offset, offset + 500).map((result) => result.id);
-        const placeholders = ids.map(() => "?").join(",");
-        const [timestampRows] = await (await getConn()).execute<any[]>(
-            `SELECT id, UNIX_TIMESTAMP(insertTime) AS timestamp
-             FROM pace WHERE id IN (${placeholders});`,
-            ids,
-        );
-        for (const row of timestampRows) timestampById.set(Number(row.id), Number(row.timestamp));
-    }
-    const users = await usersPromise;
     const usersByUuid = new Map((users as any[]).map((user: any) => [user.id, user.nick]));
     for (let result of results) {
-        result.timestamp = timestampById.get(Number(result.id)) ?? null;
-        delete result.id;
+        result.timestamp = Number(result.timestamp);
         const nick = usersByUuid.get(result.uuid);
         if (nick) result.name = nick;
         result.pb = formatTime(result.finish)

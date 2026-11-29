@@ -199,26 +199,30 @@ page loads share in-flight reads and a two-second seed cache holds at most 64
 entries, roughly 2 MiB of serialized UTF-8 data at the per-snapshot limit. That
 is not a JavaScript-heap limit. At most four distinct seed reads are in flight;
 SSR and internal HTTP reads share a process-wide four-read budget even when
-Next.js loads separate module copies. An overload or failed seed leaves the
-normal socket path available. Live socket updates always read fresh data and
-never consume the seed cache. Demo pages skip SSR data work and fetch once
-through their public API, without a socket or background polling.
+Next.js loads separate module copies. The page waits up to 400 ms for a seed.
+A long-running seed can populate the short cache after the page renders.
+Live socket updates read fresh data. Demo pages use one public API request
+without opening a socket or starting background polling.
 
 Seeded pages include the seed's completion time as a per-viewer `since` hint.
 It does not split the shared parameter group. A retained or in-flight read
 that began before that seed completed cannot replace it; the broker shares a
 new read among viewers requiring fresher data. Future hints are clamped.
 
-The server shares one snapshot and one pending refresh per active parameter
-set. A run notification refreshes only groups containing that player's resolved
-UUID. A notification arriving during a read schedules one follow-up read.
+The server shares one snapshot and one pending refresh per active set of data
+settings. Session nether overlays that differ only in decimal precision share
+the same read and receive the precision they requested. A run notification
+refreshes only groups containing that player's resolved UUID. A notification
+arriving during a read schedules one follow-up read.
 Identical viewers share that work, and joining an already loaded group reuses
-its latest snapshot when it meets that viewer's freshness minimum. A shared
-30-second refresh also updates rolling windows
-and picks up pace changes from writers that do not publish notifications.
+its latest snapshot when it meets that viewer's freshness minimum. Quiet
+session nether groups refresh every 60 seconds and the other groups refresh
+every 30 seconds. These refreshes advance rolling windows and pick up changes
+from writers that do not publish notifications.
 Groups disappear and pending work is cancelled when their last viewer leaves.
 
-Each WS process allows up to 512 snapshot groups, 100 clients per group, and
+Each WS process allows up to 512 snapshot groups, 100 clients per precision
+within a group (or 100 clients for a group without a precision setting), and
 two concurrent snapshot requests. Snapshot bodies and outgoing snapshot frames
 are capped at 32 KiB; sends are drained in batches of 256 with the existing
 socket backpressure checks. Next.js allows four active snapshot reads per
@@ -238,6 +242,26 @@ Snapshots have `private, no-store` responses and bypass the public session
 result/row caches, so a committed update is not hidden by their short TTLs.
 Combined snapshots keep the existing summary validation and authoritative SQL
 tail checks. An overlay that hides NPH skips its extra tracker query.
+
+For session nether overlays, the broker can replace quiet full reads with
+batched revision queries shared across active players every 30 seconds. MySQL
+triggers record changes in the same transaction as the run or tracker row.
+A changed revision or identity triggers a full read. Pace and tracker windows
+have their own expiry deadlines, and run notifications request a fresh snapshot
+immediately. A successful quiet check keeps the browser socket active. Other
+overlay types and a failed or missing revision check use full reads.
+
+To enable this on fixed-UTC MySQL connections, apply
+[`ops/mysql/obs-nether-revisions.sql`](../ops/mysql/obs-nether-revisions.sql),
+set `OBS_NETHER_REVISIONS=true` on the Next.js provider, and set
+`WS_OBS_NETHER_REVISIONS=true` on the broker. Use `'+00:00'` for the SQL
+session time zone. To extend quiet checks to overlays showing NPH, also apply
+[`ops/mysql/obs-nph-revisions.sql`](../ops/mysql/obs-nph-revisions.sql) and set
+`OBS_NPH_REVISIONS=true` on the Next.js provider. The NPH migration requires
+an enforced `nethers.runId` foreign key to `pace.id` and checks for orphan
+tracker rows before removing the old pace insert lookup. Keep foreign key
+checks enabled for normal writes. Follow the migration instructions before
+changing the triggers or foreign key, or replacing `pace` or `nethers` data.
 
 If sockets are unavailable, an initial stream times out, or the snapshot
 provider fails, the browser falls back to its existing public API with bounded,

@@ -1,13 +1,10 @@
-'use client'
-
 import type {RecentRunRow} from '@/app/components/profile/recentRunPresentation';
 
 import ResetScroll from "@/app/components/ResetScroll";
 import RangeChange from "@/app/components/RangeChange";
 import {Stat} from "@/app/components/profile/Stat";
 import {AARecentRuns} from "@/app/components/profile/AARecentRuns";
-import PendingLink from "@/app/components/PendingLink";
-import {useDeferredPrefetch} from "@/app/components/useDeferredPrefetch";
+import AAHistoryLink from "./AAHistoryLink";
 export default function AAPlayerPage({name, uuid, recentRuns, data, days}: {
     name: string,
     uuid: string,
@@ -18,7 +15,6 @@ export default function AAPlayerPage({name, uuid, recentRuns, data, days}: {
     const skinUrl = "https://mc-api.io/render/FULL/" + uuid
     const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
     const moreRunsHref = `/player/${name}/runs/aa`;
-    const prepareMoreRuns = useDeferredPrefetch(moreRunsHref);
     return (<main className="main playerStats">
         <div className="container">
             <ResetScroll/>
@@ -37,9 +33,7 @@ export default function AAPlayerPage({name, uuid, recentRuns, data, days}: {
                     <div className="recentContainer mb-2">
                         <AARecentRuns runs={recentRuns}/>
                         <div className="openRuns">
-                            <PendingLink href={moreRunsHref} prefetch={prepareMoreRuns}>
-                                <button className="btn btn-dark">More runs</button>
-                            </PendingLink>
+                            <AAHistoryLink href={moreRunsHref}/>
                         </div>
                     </div>
                 </div>

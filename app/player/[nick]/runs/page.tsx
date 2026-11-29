@@ -10,6 +10,14 @@ import {Suspense} from "react";
 import { defaultNameColor, getNameColor } from "@/app/utils";
 import PlayerInfoSeed from "@/app/components/PlayerInfoSeed";
 import {normalizeRunHistoryPagination} from "@/app/player/runHistoryLimits";
+import {optionalPlayerInfo} from "@/app/player/optionalPlayerInfo";
+import type {ComponentProps} from 'react';
+
+async function InitialHistory({runs, ...props}: Omit<ComponentProps<typeof RecentRuns>, 'initialRuns'> & {
+    runs: Promise<ComponentProps<typeof RecentRuns>['initialRuns']>;
+}) {
+    return <RecentRuns {...props} initialRuns={await runs}/>;
+}
 
 export default async function Page(
     props: {
@@ -19,7 +27,7 @@ export default async function Page(
 ) {
     const searchParams = await props.searchParams;
     const params = await props.params;
-    let bastionFort = searchParams["bastionFort"] === "true"
+    const bastionFort = searchParams["bastionFort"] === "true"
     const requestedPage = Number(searchParams["page"] ?? 0);
     const requestedPageSize = Number(searchParams["pageSize"] ?? 25);
     const initialPaginationModel = normalizeRunHistoryPagination({page: requestedPage, pageSize: requestedPageSize});
@@ -57,20 +65,18 @@ export default async function Page(
     }
     const uuid = names.uuid
 
-    // Send the first page of runs with the page itself. The table used to
-    // fetch it after rendering, which cost a second round trip.
-    const [playerUser, initialRuns] = await Promise.all([
-        getCached(getUserInfo, "getUserInfo", uuid),
-        getCached(
-            getPlayerRunsOffsetPage,
-            "getPlayerRunsOffsetPage",
-            uuid,
-            initialPaginationModel.page,
-            initialPaginationModel.pageSize,
-            [],
-            initialSort
-        ).catch(() => null),
-    ])
+    // Stream the server-seeded table behind the header while the history
+    // page and exact count are being read.
+    const initialRuns = getCached(
+        getPlayerRunsOffsetPage,
+        "getPlayerRunsOffsetPage",
+        uuid,
+        initialPaginationModel.page,
+        initialPaginationModel.pageSize,
+        [],
+        initialSort
+    ).catch(() => null);
+    const playerUser = await optionalPlayerInfo(getCached(getUserInfo, "getUserInfo", uuid));
 
     const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
     const nameColor = getNameColor(playerUser ? [playerUser] : [], uuid)
@@ -78,12 +84,12 @@ export default async function Page(
     return (<main className="main allRuns">
         <div className="container">
             <ResetScroll/>
-            <PlayerInfoSeed nick={names.nick} info={{
+            {playerUser !== undefined && <PlayerInfoSeed nick={names.nick} info={{
                 id: uuid,
                 displayName: playerUser?.displayName || null,
                 color: playerUser?.color || null,
                 bgColor: playerUser?.bgColor || null,
-            }}/>
+            }}/>}
             <div className="row justify-content-center">
                 <div className="col-lg-9 col-xl-8">
                     <h1 className="header mb-3">
@@ -105,14 +111,14 @@ export default async function Page(
                             boxSizing: "content-box",
                         } : {marginTop: "-5px"}} src={headUrl} alt={realNick}/>
                     </h1>
-                    <Suspense fallback={<div>Loading...</div>}>
-                        <RecentRuns
+                    <Suspense fallback={<div role="status">Loading run history…</div>}>
+                        <InitialHistory
                             key={uuid}
                             uuid={uuid}
                             bf={bastionFort}
                             initialPaginationModel={initialPaginationModel}
                             initialSort={initialSort}
-                            initialRuns={initialRuns}
+                            runs={initialRuns}
                         />
                     </Suspense>
                 </div>

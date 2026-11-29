@@ -1,4 +1,4 @@
-import {getClient, logger, metrics} from "@sentry/nextjs";
+import {getActiveSpan, getClient, logger, metrics} from "@sentry/nextjs";
 import {API_METRICS, ApiTelemetrySummary, TELEMETRY_INTERVAL_MS, TELEMETRY_SOURCE} from "./telemetry";
 
 const runtime = globalThis as typeof globalThis & {
@@ -56,6 +56,17 @@ export const reportTelemetryIssue = (issue: Issue, operation: string, status?: n
         const [level, message] = issues[issue];
         logger[level](message, {source: TELEMETRY_SOURCE, operation, ...(status === undefined ? {} : {status})});
     } catch { /* A reporting failure must never break the application. */ }
+};
+
+type ApiRejection = "validation" | "rate_limit" | "concurrency" | "missing_run" | "invalid_key" | "verifier_unavailable";
+
+export const annotateApiRejection = (reason: ApiRejection, field?: string) => {
+    try {
+        if (!enabled()) return;
+        const span = getActiveSpan();
+        span?.setAttribute("pace.api.rejection", reason);
+        if (field) span?.setAttribute("pace.api.validation_field", field);
+    } catch { /* Preserve the API response. */ }
 };
 
 export const observeApiRequest = <Args extends unknown[]>(

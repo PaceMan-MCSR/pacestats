@@ -1,13 +1,18 @@
 /** Keep one SDK owner across Next's instrumentation and App Router layers. */
 export interface SentryBridgeClient {
-    captureException(error: unknown): unknown;
+    captureException(error: unknown, capturedPageUrl?: string): unknown;
     captureRouterTransitionStart(href: string, navigationType: string): void;
 }
 
 interface Bridge {
     client?: SentryBridgeClient;
     load?: () => Promise<unknown>;
-    errors: unknown[];
+    errors: Array<{error: unknown; pageUrl?: string}>;
+}
+
+export function sentryPageUrl(): string | undefined {
+    const location = globalThis.location;
+    return location ? location.origin + location.pathname : undefined;
 }
 
 const bridge = (): Bridge => {
@@ -30,14 +35,14 @@ export function installSentryLoader(load: () => Promise<unknown>) {
 export function registerSentryClient(client: SentryBridgeClient) {
     const state = bridge();
     state.client = client;
-    for (const error of state.errors.splice(0)) client.captureException(error);
+    for (const {error, pageUrl} of state.errors.splice(0)) client.captureException(error, pageUrl);
 }
 
 export function reportSentryError(error: unknown) {
     const state = bridge();
     if (state.client) {state.client.captureException(error);return;}
     if (state.errors.length === 20) state.errors.shift();
-    state.errors.push(error);
+    state.errors.push({error, pageUrl: sentryPageUrl()});
     request(state);
 }
 

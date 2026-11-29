@@ -131,7 +131,7 @@ export async function warmWebsiteCaches(data: Data, options: {playerLimit?: numb
             cached("getLatestRun", uuid),
             cached("jude", uuid),
             cached("getRecentTimestamps", uuid, 20, false),
-            cached("getAllPlayerRunsByPeriod", uuid, Math.ceil(9_999_999 / 24), 10),
+            cached("getAllPlayerRunsByPeriod", uuid, 9_999, 10),
             cached("getSplitRunsByPeriod", uuid, 1, "nether", data.SESSION_PAGE_ROWS),
             // Page, API and overlay defaults differ; argument count also forms
             // part of the cache key (omitting false is a distinct entry).

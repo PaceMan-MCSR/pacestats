@@ -27,6 +27,7 @@ export default async function Page(
     const initialData = await initialOverlayData('session', nick, {hours, hoursBetween}, demo);
 
     return <div>
+        {font === "Minecraft" && <link rel="preload" href="/stats/mc.ttf" as="font" type="font/ttf" crossOrigin="anonymous"/>}
         <Session name={nick} initialData={initialData?.data} initialDataAt={initialData?.at} settings={{
         hours: hours, hoursBetween: hoursBetween, color: `#${color}`,
         demo: demo, showAvg: showAvg, dynamic: dynamic, font: font

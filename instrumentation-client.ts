@@ -1,5 +1,6 @@
 type SentryClient = typeof import("./sentry.client.lazy");
 import {installSentryLoader, registerSentryClient, reportSentryError, reportSentryTransition} from './sentry.client.bridge';
+import {isKnownExtensionError} from './sentry.client.extension-error';
 
 let sentryPromise: Promise<SentryClient> | undefined;
 
@@ -41,6 +42,7 @@ const initializeAfterLoad = () => {
 const reportEarlyError = (event: ErrorEvent | PromiseRejectionEvent) => {
     const error = "reason" in event ? event.reason : event.error;
     if (error === undefined || error === null) return;
+    if (error instanceof TypeError && "filename" in event && isKnownExtensionError(error.message, event.filename)) return;
     reportSentryError(error);
 };
 window.addEventListener("error", reportEarlyError);
