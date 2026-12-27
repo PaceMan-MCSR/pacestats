@@ -1714,7 +1714,8 @@ const publishRunUpdate = async (uuid: string) => {
     }
 };
 
-export const deleteRun = async (id: string) => {
+export const deleteRun = async (id: string, category: "any" | "aa" = "any") => {
+    const table = category === "aa" ? "aa" : "pace";
     const connection = await acquireDbConnection();
     let uuid: string | null = null;
     let deleted = false;
@@ -1722,7 +1723,7 @@ export const deleteRun = async (id: string) => {
         await connection.beginTransaction();
         const [runRows] = await executeOnConnection<any[]>(
             connection,
-            `SELECT uuid FROM pace WHERE id=? LIMIT 1 FOR UPDATE;`,
+            `SELECT uuid FROM ${table} WHERE id=? LIMIT 1 FOR UPDATE;`,
             [id]
         );
         uuid = runRows[0]?.uuid ?? null;
@@ -1738,8 +1739,10 @@ export const deleteRun = async (id: string) => {
                 [uuid, uuid]
             );
         }
-        await executeOnConnection(connection, `DELETE FROM nethers WHERE runId=?;`, [id]);
-        const [results] = await executeOnConnection(connection, `DELETE FROM pace WHERE id=? LIMIT 1;`, [id]);
+        if (category === "any") {
+            await executeOnConnection(connection, `DELETE FROM nethers WHERE runId=?;`, [id]);
+        }
+        const [results] = await executeOnConnection(connection, `DELETE FROM ${table} WHERE id=? LIMIT 1;`, [id]);
         await connection.commit();
         deleted = (results as mysql.ResultSetHeader).affectedRows === 1;
     } catch (error) {

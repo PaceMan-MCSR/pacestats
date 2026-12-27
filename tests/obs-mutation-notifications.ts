@@ -7,6 +7,7 @@ async function main() {
     const pool = runtime.__paceStatsDbPool, acquire = pool.getConnection.bind(pool);
     const redis = runtime.__paceStatsRedis, publish = redis.publish.bind(redis), sadd = redis.sadd.bind(redis);
     const log = console.error;
+    const statements: string[] = [];
     const events: string[] = [];
     let affectedRows = 1, hasUuid = true, failWrite = false, duplicateWrite = false, failPublish = false, failSadd = false;
     pool.getConnection = async () => {
@@ -19,6 +20,7 @@ async function main() {
         connection.rollback = async () => {events.push("rollback");};
         connection.execute = async (options: {sql: string}) => {
             const sql = options.sql;
+            statements.push(sql);
             events.push(sql.startsWith("SELECT") ? "select" : sql.startsWith("INSERT") ? "insert" : "delete");
             if (failWrite && !sql.startsWith("SELECT")) throw new Error("Injected authoritative write failure");
             if (duplicateWrite && sql.includes("INSERT INTO nethers")) throw Object.assign(new Error("Duplicate"), {code: "ER_DUP_ENTRY"});
@@ -67,6 +69,10 @@ async function main() {
         events.length = 0; failPublish = false;
         assert.equal(await deleteRun("-1"), true);
         assert.deepEqual(events, ["begin", "select", "insert", "delete", "delete", "commit", "release", "sadd", "publish"]);
+        statements.length = 0;
+        assert.equal(await deleteRun("-1", "aa"), true);
+        assert.ok(statements.some(sql => sql.startsWith("SELECT uuid FROM aa ")));
+        assert.deepEqual(statements.filter(sql => sql.startsWith("DELETE")), ["DELETE FROM aa WHERE id=? LIMIT 1;"]);
         events.length = 0; hasUuid = false; affectedRows = 0;
         assert.equal(await deleteRun("-1"), false);
         assert.ok(events.includes("commit") && !events.includes("publish") && !events.includes("sadd"));
