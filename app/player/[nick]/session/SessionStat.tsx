@@ -1,11 +1,12 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import {CategoryType, formatTime} from "@/app/utils";
 import {useState} from "react";
 
-export function SessionStat({category, headUrl, name, hours, hoursBetween, data}: {
+export function SessionStat({category, uuid, name, hours, hoursBetween, data}: {
     category: string,
-    headUrl: string,
+    uuid: string,
     name: string,
     hours: number,
     hoursBetween: number,
@@ -29,7 +30,7 @@ export function SessionStat({category, headUrl, name, hours, hoursBetween, data}
                     </div>
                 </h4>
                 <h5 style={{marginTop: -20, marginBottom: 12, userSelect: "none"}}>
-                    <img className="titleHead" style={{width: 24, marginLeft: 0}} src={headUrl} alt={name}/>
+                    <PlayerHead className="titleHead" style={{width: 24, marginLeft: 0}} uuid={uuid} alt={name}/>
                     {name}
                 </h5>
             </div>

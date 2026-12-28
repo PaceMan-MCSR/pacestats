@@ -1,3 +1,4 @@
+import {lookupProfile} from "@/app/playerProfiles";
 import {
     CategoryType,
     formatDecimals,
@@ -1995,14 +1996,7 @@ export const getNickAlways = async (uuid: string) => {
     if(nick !== null){
         return nick;
     }
-    const res = await fetch(`https://sessionserver.mojang.com/session/minecraft/profile/${uuid}`, {
-        signal: AbortSignal.timeout(3_000),
-    })
-    if(res.status !== 200){
-        return "Unknown"
-    } else {
-        return (await res.json()).name
-    }
+    return (await lookupProfile(uuid))?.username ?? "Unknown";
 }
 
 export const isTwitchLive = async (twitch: string) => {
@@ -2666,7 +2660,8 @@ export const getCached = async <T>(
         const result = await promise;
 
         // 7. Determine the TTL
-        const ttl = resolveCacheTtl(funcName, args);
+        // A cold UserService profile is queued for background resolution.
+        const ttl = funcName === "getNickAlways" && result === "Unknown" ? 5 : resolveCacheTtl(funcName, args);
 
         // 8. Store the final result in the main data cache
         const resultRows = cacheResultRows(result);

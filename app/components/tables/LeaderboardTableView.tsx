@@ -1,5 +1,6 @@
 'use client';
 
+import PlayerHead from "@/app/components/PlayerHead";
 import {useEffect, useRef, useTransition} from "react";
 import type {MouseEvent, ReactNode} from "react";
 import {useRouter, useSearchParams} from "next/navigation";
@@ -131,7 +132,7 @@ export default function LeaderboardTableView({players, boards, aa = false}: Lead
                         <td className="col-10">
                             <a className="boardLink" href={`${BASE_PATH}/player/${player.name}/${aa ? "aa/" : ""}`} data-board-link="">
                                 <p className="playerName" style={{opacity: 1, color: player.color}}>
-                                    <img className="avatar" src={`https://mc-api.io/render/FACE/${player.uuid}?size=8`}
+                                    <PlayerHead className="avatar" uuid={player.uuid}
                                         alt={aa ? label : player.name} loading="lazy" decoding="async" fetchPriority={index >= 3 ? "low" : undefined} width={24} height={24}/>
                                     {label}
                                 </p>

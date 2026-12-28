@@ -37,7 +37,7 @@ try {
                     text: cell.textContent.trim(), hint: cell.getAttribute("title"),
                     colors: [...cell.querySelectorAll("p")].map(value => value.style.color),
                     links: [...cell.querySelectorAll("a")].map(link => link.getAttribute("href")),
-                    avatars: [...cell.querySelectorAll("img")].map(image => ({src: image.getAttribute("src"), alt: image.alt})),
+                    avatars: [...cell.querySelectorAll("img")].map(image => ({uuid: image.dataset.playerId ?? image.getAttribute("src").split("/FACE/")[1]?.split("?")[0].replaceAll("-", "").toLowerCase(), alt: image.alt})),
                 }))),
             }))));
             const header = page.locator(".tableHeader").filter({hasText: /Average|Conversion/}).first();

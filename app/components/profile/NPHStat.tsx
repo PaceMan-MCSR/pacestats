@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import { formatTime, numberWithCommas } from "@/app/utils";
 import { OverlayTrigger, Tooltip } from "@/app/components/HoverTooltip";
 import PendingLink from "@/app/components/PendingLink";
@@ -17,9 +18,9 @@ function TooltipLine({tooltip, value}: {tooltip: string, value: string}) {
     </OverlayTrigger>
 }
 
-export function NPHStat({nick, headUrl, days, data}: {
+export function NPHStat({nick, uuid, days, data}: {
     nick?: string,
-    headUrl?: string,
+    uuid?: string,
     days?: number,
     data: null | {
         rtanph: number,
@@ -65,7 +66,7 @@ export function NPHStat({nick, headUrl, days, data}: {
                     Resetting <div><p>{days === 9999 ? "Lifetime" : days + "d"}</p></div>
                 </h4>
                 <h5 style={{marginBottom: 12, userSelect: "none"}}>
-                    <img className="titleHead" style={{width: 24, marginLeft: 0}} src={headUrl} alt={nick}/>
+                    <PlayerHead className="titleHead" style={{width: 24, marginLeft: 0}} uuid={uuid} alt={nick ?? ""}/>
                     {nick}
                 </h5>
             </div>

@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import type {RecentRunRow} from '@/app/components/profile/recentRunPresentation';
 
 import Link from "next/link";
@@ -35,7 +36,6 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, stats, day
     seedPlayer: boolean,
 }) {
     const skinUrl = "https://mc-api.io/render/FULL/" + uuid
-    const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
     const searchParams = useSearchParams()
     const bastionFort = searchParams.get("bastionFort") === "true"
     const nameColor = getNameColor(users, uuid)
@@ -66,12 +66,12 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, stats, day
                                 color: nameColor,
                                 filter: `drop-shadow(0px 0px 2px #000000)`
                             }}>Stats for {getDisplayName(users, uuid, name)}</span>
-                            <img className="titleHead mx-2" style={nameColor !== defaultNameColor ? {
+                            <PlayerHead className="titleHead mx-2" style={nameColor !== defaultNameColor ? {
                                 marginTop: "-5px",
                                 border: "2px solid " + nameColor,
                                 boxSizing: "content-box",
                                 filter: `drop-shadow(0px 0px 2px #000000)`
-                            } : {marginTop: "-5px"}} src={headUrl} alt={name}/>
+                            } : {marginTop: "-5px"}} uuid={uuid} alt={name}/>
                         </h1>
                         <div className="mb-2" style={{textAlign: "center"}}>
                             <BastionFort bastionFort={bastionFort} navigate={false}/>
@@ -120,7 +120,7 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, stats, day
                             } : {}}>Click on a card to optimize for screenshots</h6>
                         </div>
                         <Suspense fallback={<div className="text-center" role="status">Loading statistics…</div>}>
-                            <PlayerStats stats={stats} name={name} days={days} headUrl={headUrl} bastionFort={bastionFort}/>
+                            <PlayerStats stats={stats} name={name} days={days} uuid={uuid} bastionFort={bastionFort}/>
                         </Suspense>
                     </div>
                 </main>
@@ -128,11 +128,11 @@ export default function PlayerPage({name, uuid, recentRuns, twitches, stats, day
         </UsersContext.Provider>)
 }
 
-function PlayerStats({stats, name, days, headUrl, bastionFort}: {
+function PlayerStats({stats, name, days, uuid, bastionFort}: {
     stats: Promise<PlayerStatsData>,
     name: string,
     days: number,
-    headUrl: string,
+    uuid: string,
     bastionFort: boolean,
 }) {
     const [data, nph] = use(stats);
@@ -149,13 +149,13 @@ function PlayerStats({stats, name, days, headUrl, bastionFort}: {
     ];
     return <div className="row stats-row">
         {nph.count > 0 && <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
-            <NPHStat nick={name} data={nph} headUrl={headUrl} days={days}/>
+            <NPHStat nick={name} data={nph} uuid={uuid} days={days}/>
         </div>}
         {nph.count === 0 && <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3">
             <NPHStat data={null} nick={name}/>
         </div>}
         {splits.map(([split, category]) => <div className="col-sm-12 col-md-6 col-xl-4 col-xxl-3" key={split}>
-            <Stat category={category} data={data[split]} headUrl={headUrl} name={name} days={days}/>
+            <Stat category={category} data={data[split]} uuid={uuid} name={name} days={days}/>
         </div>)}
     </div>;
 }

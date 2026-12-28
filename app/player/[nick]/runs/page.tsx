@@ -1,3 +1,4 @@
+import PlayerHead from "@/app/components/PlayerHead";
 import {
     getCached,
     getAllNamesByNick,
@@ -78,7 +79,6 @@ export default async function Page(
     ).catch(() => null);
     const playerUser = await optionalPlayerInfo(getCached(getUserInfo, "getUserInfo", uuid));
 
-    const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
     const nameColor = getNameColor(playerUser ? [playerUser] : [], uuid)
 
     return (<main className="main allRuns">
@@ -105,11 +105,11 @@ export default async function Page(
                             </svg>
                         </Link>
                         Run history for <span style={{color: nameColor}}>{realNick}</span>
-                        <img className="titleHead mx-2" style={nameColor !== defaultNameColor ? {
+                        <PlayerHead className="titleHead mx-2" style={nameColor !== defaultNameColor ? {
                             marginTop: "-5px",
                             border: "4px solid " + nameColor,
                             boxSizing: "content-box",
-                        } : {marginTop: "-5px"}} src={headUrl} alt={realNick}/>
+                        } : {marginTop: "-5px"}} uuid={uuid} alt={realNick}/>
                     </h1>
                     <Suspense fallback={<div role="status">Loading run history…</div>}>
                         <InitialHistory

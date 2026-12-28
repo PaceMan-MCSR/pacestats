@@ -25,7 +25,7 @@ const {outputFiles: [bundle]} = buildSync({
                 };
                 return <>
                     <button onClick={() => setRank(-1)}>Unranked period</button>
-                    <Stat name="Fixture" headUrl="" days={30} category="Nether Enters" data={data}/>
+                    <Stat name="Fixture" uuid="" days={30} category="Nether Enters" data={data}/>
                 </>;
             }
 

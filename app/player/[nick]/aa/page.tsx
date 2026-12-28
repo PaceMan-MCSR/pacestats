@@ -1,3 +1,4 @@
+import {profileIcon} from "@/app/playerProfiles";
 import {recentRunRows} from '@/app/components/profile/recentRunPresentation';
 import {
     getCached,
@@ -37,7 +38,7 @@ export async function generateMetadata(props: { params: Promise<{ nick: string }
         description: '',
         icons: {
             icon: [
-                `https://mc-api.io/render/FACE/${uuid}?size=8`
+                await profileIcon(uuid)
             ]
         }
     }
