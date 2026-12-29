@@ -1,4 +1,6 @@
 'use client'
+import {usePlayerInfo} from "@/app/components/playerInfoStore";
+import PlayerHead from "@/app/components/PlayerHead";
 import ResetScroll from "@/app/components/ResetScroll";
 import PlayerSearch from "@/app/components/PlayerSearch";
 import {ChangeEvent, memo, useMemo, useState} from "react";
@@ -19,6 +21,7 @@ const NethersPreview = memo(SessionNethers);
 
 export default function ObsWrapper() {
     const [search, setSearch] = useState("")
+    const player = usePlayerInfo(search || null);
     const [color, colorUpdate] = useFrameState("#000000")
     const [hours, setHours] = useState(24)
     const [hoursBetween, setHoursBetween] = useState(2)
@@ -53,7 +56,6 @@ export default function ObsWrapper() {
         demo: true, showAvg: false, dynamic, font,
     }), [bufferedHours, bufferedHoursBetween, color, dynamic, font]);
 
-    const url = `https://mc-api.io/render/FACE/${search}/JAVA?size=8`
 
     const [netherUrl, sessionUrl] = useMemo(() => [
         `${process.env.NEXT_PUBLIC_HOSTNAME}/stats/obs/sessionNethers/${search}/?hours=${hours}&hoursBetween=${hoursBetween}&color=${color.replace("#", "")}&font=${font}&nph=${nph}&nphRight=${nphRight}&dp=${avgDp}&nphDp=${nphDp}&wallScene=${wallScene}&playingScene=${playingScene}`,
@@ -96,7 +98,7 @@ export default function ObsWrapper() {
                 <div className="col-11 col-md-8 col-lg-7 col-xl-6">
                     <div className="settings row">
                         <div className="col">
-                            <img className="avatar" src={url} alt={search}/>
+                            <PlayerHead className="avatar" uuid={player?.id} alt={search}/>
                             <div className="nameSearch">
                                 <PlayerSearch input={search} setOutput={setSearch} />
                             </div>

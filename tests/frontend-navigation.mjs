@@ -160,7 +160,10 @@ try {
             assert.equal(icon.decoding, 'async');
             assert.equal(icon.priority, 'low');
         }
-        assert.match(await page.locator('.run-card img.cardHead').getAttribute('src'), /^https:\/\/mc-api\.io\/render\/FACE\//);
+        await page.waitForFunction(() => {
+            const src = document.querySelector('.run-card img.cardHead')?.getAttribute('src');
+            return src && (/\/heads\/[a-f0-9]{40,64}\.png$/.test(src) || src.startsWith('https://mc-api.io/render/FACE/'));
+        });
         await page.waitForTimeout(3_400);
         assert.equal(requests.slice(historicalRequests).filter(request => request.url.includes('/api/getWorld/') || request.url.includes('/api/ars/liveruns')).length, 0);
         console.log('PASS: historical run card exists in first HTML and makes no getWorld/live-list request after hydration');

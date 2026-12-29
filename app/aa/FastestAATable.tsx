@@ -1,3 +1,4 @@
+import {blankAvatar} from "@/app/playerProfiles";
 import {CategoryType, fixDisplayName, formatTime} from "@/app/utils";
 import {Entry, FastestEntry} from "@/app/types";
 import BoardLink from "@/app/components/tables/BoardLink";
@@ -22,7 +23,7 @@ export function FastestAATable({catName, catId, days, data} : {catName: string, 
                             <td className="col-1"><p>{entryIdx + 1}</p></td>
                             <td className="col-10">
                                 <p>
-                                    <img className="avatar dummyAvatar" src="https://mc-api.io/render/FACE/COVlD19/JAVA?size=8" alt="Loading"/>
+                                    <img className="avatar dummyAvatar" src={blankAvatar} alt="Loading"/>
                                 </p>
                                 <div className="loadingSkeleton"></div>
                             </td>

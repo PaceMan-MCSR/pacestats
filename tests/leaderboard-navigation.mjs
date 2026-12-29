@@ -59,7 +59,7 @@ try {
                             text: cell.textContent.trim(), hint: cell.getAttribute("title"), align: cell.style.textAlign,
                             colors: [...cell.querySelectorAll("p")].map(value => value.style.color),
                             links: [...cell.querySelectorAll("a")].map(link => link.getAttribute("href")),
-                            avatars: [...cell.querySelectorAll("img")].map(image => ({src: image.getAttribute("src"), alt: image.alt, width: image.width, height: image.height, loading: image.loading, decoding: image.decoding, priority: image.fetchPriority})),
+                            avatars: [...cell.querySelectorAll("img")].map(image => ({uuid: image.dataset.playerId ?? image.getAttribute("src").split("/FACE/")[1]?.split("?")[0].replaceAll("-", "").toLowerCase(), alt: image.alt, width: image.width, height: image.height, loading: image.loading, decoding: image.decoding, priority: image.fetchPriority})),
                         }))),
                     }));
                 }));

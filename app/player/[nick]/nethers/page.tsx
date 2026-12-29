@@ -1,3 +1,4 @@
+import PlayerHead from "@/app/components/PlayerHead";
 import {
     getCached,
     getAllNamesByNick,
@@ -44,7 +45,6 @@ export default async function Page(
         optionalPlayerInfo(getCached(getUserInfo, "getUserInfo", uuid)),
     ]);
 
-    const headUrl = "https://mc-api.io/render/FACE/" + uuid + "?size=8"
 
     return (<main className="main">
         <div className="container">
@@ -59,7 +59,7 @@ export default async function Page(
                 <div className="col-lg-10 col-xl-8">
                     <h1 className="header mb-4">
                         Recent NPH tracker data for {realNick}
-                        <img className="titleHead mx-2" src={headUrl} alt={realNick}/>
+                        <PlayerHead className="titleHead mx-2" uuid={uuid} alt={realNick}/>
                     </h1>
                     <div style={{textAlign: "center"}} className="mb-4">
                         <Link href={`/player/${realNick}/`}>

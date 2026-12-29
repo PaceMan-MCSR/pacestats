@@ -1,5 +1,6 @@
 'use client';
 
+import PlayerHead from "@/app/components/PlayerHead";
 import SearchAutocomplete from "@/app/components/search/SearchAutocomplete";
 import { useRouter } from 'next/navigation'
 import {SearchName} from "@/app/types";
@@ -23,9 +24,6 @@ const PLAYER_SEARCH_OPTIONS = {
 // player for the lifetime of a long-running browser tab.
 const fullyPrefetchedPlayers = new Map<string, number>();
 const MAX_FULL_PREFETCHES = 64;
-
-// A blank image keeps the row's layout until the player's UUID is known.
-const BLANK_AVATAR = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
 
 // Shared by every search box on the page and kept across client navigations.
 const playerNamesLoader = createSharedLoader(() => {
@@ -57,9 +55,9 @@ function SearchResult({item, colourUsers}: {item: SearchItem, colourUsers: any})
     const nameColor = colour ? `#${colour}` : uuid ? getNameColor(colourUsers, uuid) : defaultNameColor;
     return (
         <span style={{ display: 'block', textAlign: 'left' }}>
-            <img
+            <PlayerHead
                 className="avatarSmall"
-                src={uuid ? `https://mc-api.io/render/FACE/${uuid}?size=8` : BLANK_AVATAR}
+                uuid={uuid}
                 alt={item.nick}
                 style={{
                     marginTop: '-2px',

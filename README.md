@@ -5,6 +5,21 @@ https://paceman.gg/stats/
 See [nginx build cache setup](ops/nginx/README.md) for automatic page/API cache
 invalidation on deployment and the one-time production configuration change.
 
+## Player heads and names
+
+PaceStats defaults to https://paceman.gg/api/us. For another deployment set
+`NEXT_PUBLIC_PROFILE_API` before building to an absolute UserService base URL
+without a trailing slash (including /api/us). Both Next.js and browsers need
+access to this endpoint. No Minecraft credentials are required.
+
+Tables, player pages, search, live runs and OBS setup use UUID-based lookups
+in batches of up to 50. A pending lookup retries after five seconds. Full-body
+renders and fallback faces still use mc-api.io. Stats history, aliases and
+custom display names stay local. If getNickAlways has no historical name,
+it consults UserService and briefly returns Unknown for unresolved profiles.
+
+Run `node --import tsx --test tests/player-profiles.ts` for isolated checks.
+
 ## Startup cache warming
 
 Every Node web server process starts warming the website's shared data cache

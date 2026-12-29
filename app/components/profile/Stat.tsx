@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import { CategoryType, formatTime } from "@/app/utils";
 import { useContext, useState } from "react";
 import { UserColoursContext } from "@/app/contexts";
@@ -7,9 +8,9 @@ import { colourVars, customClass } from "@/app/components/customColours";
 
 const rankLabel = (rank: number) => rank === -1 ? "" : ` (#${rank})`;
 
-export function Stat({category, headUrl, name, days, data}: {
+export function Stat({category, uuid, name, days, data}: {
     category: string,
-    headUrl: string,
+    uuid: string,
     name: string,
     days: number,
     data: {[filter: number] : {ranking: number, value: number}}
@@ -36,7 +37,7 @@ export function Stat({category, headUrl, name, days, data}: {
                     {category} <div><p>{days === 9999 ? "Lifetime" : days + "d"}</p></div>
                 </h4>
                 <h5 style={{marginBottom: 12, userSelect: "none"}}>
-                    <img className="titleHead" style={{width: 24, marginLeft: 0}} src={headUrl} alt={name}/>
+                    <PlayerHead className="titleHead" style={{width: 24, marginLeft: 0}} uuid={uuid} alt={name}/>
                     {name}
                 </h5>
             </div>

@@ -39,7 +39,12 @@ async function main() {
     const fetch = globalThis.fetch;
     let release!: () => void, started = 0;
     const waiting = new Promise<void>((resolve) => {release = resolve;});
-    globalThis.fetch = (async () => {started++; await waiting; return Response.json({name: "FixtureName"});}) as typeof fetch;
+    globalThis.fetch = (async (url) => {
+        started++;
+        await waiting;
+        const id = new URL(String(url)).searchParams.get("ids");
+        return new Response(JSON.stringify([{id, username: "FixtureName", texture: null, pending: false}]));
+    }) as typeof fetch;
     try {
         const requests = Array.from({length: 8}, (_, index) => nick(new NextRequest(`http://localhost/stats/api/getNickAlways?uuid=00000000-0000-0000-0000-${String(index + 1).padStart(12, "0")}`)));
         assert.equal((await nick(new NextRequest("http://localhost/stats/api/getNickAlways?uuid=00000000-0000-0000-0000-000000000009"))).status, 429);

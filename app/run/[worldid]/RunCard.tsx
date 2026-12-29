@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 /* eslint-disable @next/next/no-img-element -- Tiny WebP icons need no re-encoding; avatars load directly without a server proxy. */
 
 import {formatTime, getLastSplit} from "@/app/utils";
@@ -53,7 +54,6 @@ export default function RunCard() {
         rta={data[split + 'Rta']} vodOffset={data.vodOffset} hasVod={data.vodId !== null} embed={vodEmbed}/>;
 
     const last = getLastSplit(data, false)
-    const headUrl = `https://mc-api.io/render/FACE/${data.uuid}?size=8`
 
     const start = Math.floor(data.vodOffset + 2)
     const end = Math.floor(data.vodOffset + (data[last.split+ "Rta"] / 1000) + 2)
@@ -78,7 +78,7 @@ export default function RunCard() {
                     </div>
                 )}
                 <PendingLink href={`/player/${data.nickname}/`} className="nameWrapper">
-                    <img className="cardHead" width={40} height={40} decoding="async" src={headUrl} alt={data.nickname}/>
+                    <PlayerHead className="cardHead" width={40} height={40} decoding="async" uuid={data.uuid} alt={data.nickname}/>
                     <p style={mcFont.style} className="playerName">{data.nickname}</p>
                 </PendingLink>
                 <p style={mcFont.style} className="runDate">{new Date((data.realUpdate || data.insertTime) * 1000).toLocaleDateString("en-US")}</p>

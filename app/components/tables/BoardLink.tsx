@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import Link from "next/link";
 import { useContext } from "react";
 import { UsersContext } from "@/app/contexts";
@@ -19,9 +20,9 @@ export default function BoardLink({name, displayName, uuid, linkUrl, color, lowP
 
     return <Link className="boardLink" {...linkProps}>
         <p className="playerName" style={{opacity: pending ? 0.7 : 1.0, color: color ?? getNameColor(users, uuid)}}>
-            <img
+            <PlayerHead
                 className="avatar"
-                src={`https://mc-api.io/render/FACE/${uuid}?size=8`}
+                uuid={uuid}
                 alt={name}
                 loading="lazy"
                 decoding="async"

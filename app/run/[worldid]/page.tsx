@@ -1,3 +1,4 @@
+import {profileIcon} from "@/app/playerProfiles";
 import RunPage from "@/app/run/[worldid]/RunPage";
 import {getCached, getWorldLiveData} from "@/app/data";
 import {formatTime} from "@/app/utils";
@@ -60,7 +61,7 @@ export async function generateMetadata(props: { params: Promise<{ worldid: strin
         description: desc,
         icons: {
             icon: [
-                `https://mc-api.io/render/FACE/${run.data.nickname}/JAVA?size=8`
+                await profileIcon(run.data.uuid)
             ]
         }
     }

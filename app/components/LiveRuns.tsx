@@ -1,5 +1,6 @@
 'use client'
 
+import PlayerHead from "@/app/components/PlayerHead";
 import {getEventTime, getLastSplit} from "@/app/utils";
 import {useRouter} from "next/navigation";
 import useSWR from "swr";
@@ -36,12 +37,11 @@ export function LiveRuns() {
                     }
 
                     const last = getLastSplit(data, true)
-                    const url = `https://mc-api.io/render/FACE/${run.nickname}/JAVA?size=8`
 
                     return <tr key={run.worldId} onClick={() => {
                         router.push(`/run/${run.worldId}`)
                     }}>
-                        <td><img className="avatar" src={url} alt={run.nickname}/><p>{run.nickname}</p></td>
+                        <td><PlayerHead className="avatar" uuid={run.user?.uuid} live alt={run.nickname}/><p>{run.nickname}</p></td>
                         <td>{last.full}</td>
                     </tr>
                 }
